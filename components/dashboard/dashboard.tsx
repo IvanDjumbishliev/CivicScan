@@ -9,6 +9,7 @@ import { categoryLabel, fmt } from "@/components/ui/labels";
 import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
 import { useReports } from "@/components/ui/use-reports";
+import { highPriorityThreshold, summarizeReports } from "@/lib/impact";
 
 export function Dashboard() {
   const [mode, setMode] = useState<Mode>("demo");
@@ -18,15 +19,16 @@ export function Dashboard() {
   const { reports, loading, error } = useReports(mode);
   const filtered = useMemo(() => reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity)).sort((a, b) => b.impact.priority - a.impact.priority), [reports, categoryFilter, severity]);
   const focused = filtered.find((r) => r.id === selected) ?? filtered[0];
-  const totalHours = reports.reduce((total, r) => total + r.impact.annual.personHours, 0);
+  const summary = useMemo(() => summarizeReports(reports), [reports]);
   return <main className="shell page">
     <header className="page-head"><div><p className="eyebrow"><span /> Infrastructure monitoring</p><h1>City dashboard</h1><p>{mode === "demo" ? "Burgas, Bulgaria · Synthetic observations and illustrative assumptions" : "Field observations and manually entered impact assumptions"}</p></div><ModeSelect value={mode} onChange={setMode} /></header>
     {error && <p role="alert" className="error">{error}</p>}
     <section className="metrics" aria-label="Report totals">
-      <article className="panel metric"><span className="tile-icon"><MapPin size={20} /></span><p>Total reported issues</p><strong>{loading ? "—" : reports.length}</strong></article>
-      <article className="panel metric"><span className="tile-icon warn"><AlertTriangle size={20} /></span><p>High-priority issues · 70+</p><strong>{loading ? "—" : reports.filter((r) => r.impact.priority >= 70 && r.status !== "resolved").length}</strong></article>
-      <article className="panel metric"><span className="tile-icon"><Clock3 size={20} /></span><p>Estimated annual time lost</p><strong>{loading ? "—" : fmt(totalHours)} <small>person-hours</small></strong></article>
+      <article className="panel metric"><span className="tile-icon"><MapPin size={20} /></span><p>Open issues</p><strong>{loading ? "—" : summary.open} <small>{loading ? "" : `of ${summary.total} reported · ${summary.resolved} resolved`}</small></strong></article>
+      <article className="panel metric"><span className="tile-icon warn"><AlertTriangle size={20} /></span><p>High-priority open issues · score {highPriorityThreshold}+</p><strong>{loading ? "—" : summary.highPriorityOpen}</strong></article>
+      <article className="panel metric"><span className="tile-icon"><Clock3 size={20} /></span><p>Estimated annual time lost · open issues</p><strong>{loading ? "—" : fmt(summary.openAnnualPersonHours)} <small>person-hours</small></strong></article>
     </section>
+    <p className="small">Resolved reports are excluded from these metrics. Time lost is an estimate based on each report&apos;s stated assumptions, not a measurement.</p>
     <div className="dash-grid">
       <section className="panel map-panel"><div className="panel-heading"><span className="tile-icon"><MapPin size={19} /></span><div><h2>Infrastructure map</h2><p>Select a marker to review the observation</p></div></div>
         <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} />

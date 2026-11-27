@@ -1,5 +1,7 @@
 import type { Assumptions, ImpactEstimate, SeverityAssessment } from "@/lib/contracts";
 
+export { highPriorityThreshold, isOpen, summarizeReports, type ReportSummary } from "./summary";
+
 export const emptyAssumptions: Assumptions = { peoplePerDay: 0, delaySeconds: 0, daysPerYear: 365, accessibility: 0, confidence: 0 };
 export const demoAssumptions: Assumptions = { peoplePerDay: 200, delaySeconds: 30, daysPerYear: 365, accessibility: 0.6, confidence: 0.5 };
 const severityValues = { low: 0.25, moderate: 0.5, high: 0.75, critical: 1 };
