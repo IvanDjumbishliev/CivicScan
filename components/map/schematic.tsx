@@ -54,7 +54,7 @@ export function Schematic({ reports, selected, onSelect, illustrative = false }:
 
   return <div className="schematic">
     <canvas ref={canvas} width={900} height={520} aria-hidden="true" />
-    <span className="map-caption">{illustrative ? "Burgas · illustrative map" : "Offline schematic · approximate placement"}</span>
+    <span className="map-caption">{illustrative ? "Burgas · illustrative markers, not real reports" : "Offline schematic · approximate placement"}</span>
     {located.map((report) => {
       const { latitude, longitude } = report.location!;
       const left = 50 + (longitude - origin.longitude) * 100 / mapSpan.longitude;

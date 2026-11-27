@@ -1,26 +1,42 @@
 import Link from "next/link";
-import { Activity, Clock3, MapPinned, ScanLine, ShieldCheck } from "lucide-react";
+import { ClipboardCheck, FlaskConical, Footprints, ListOrdered, MapPinned, ScanLine } from "lucide-react";
+import type { InfrastructureReport } from "@/lib/contracts";
 import { Schematic } from "@/components/map/schematic";
+import { categoryLabel } from "@/components/ui/labels";
+
+// Barrier types are general descriptions, not findings. Each maps to an existing report category.
+const barriers: { title: string; detail: string; category: InfrastructureReport["category"] }[] = [
+  { title: "Broken or uneven paving", detail: "Loose stones, cracks and sudden level changes that can catch a cane tip or a foot.", category: "damaged-sidewalk" },
+  { title: "Obstacles in the walking line", detail: "Poles, signs, parked vehicles or street furniture standing where people walk.", category: "accessibility-obstacle" },
+  { title: "Head-height hazards", detail: "Branches, awnings or signs that a long cane passes underneath.", category: "accessibility-obstacle" },
+  { title: "Missing or damaged tactile paving", detail: "Guidance and warning surfaces that are absent, worn or covered.", category: "accessibility-obstacle" },
+  { title: "Blocked or missing curb ramps", detail: "Crossings without a safe, detectable transition between sidewalk and road.", category: "accessibility-obstacle" },
+];
 
 export default function Home() {
   return <main className="shell landing">
     <section className="hero">
       <div className="hero-copy">
-        <p className="eyebrow"><span /> Urban infrastructure intelligence</p>
-        <h1>Find street defects.<br /><em>See what they cost.</em></h1>
-        <p className="lead">CivicScan connects street-level observations with location, image evidence, and estimated time lost. See where repairs could give people the most time back.</p>
-        <div className="actions"><Link className="button primary" href="/scan"><ScanLine size={19} /> Start scan</Link><Link className="button secondary" href="/dashboard"><MapPinned size={19} /> Explore city map</Link></div>
+        <p className="eyebrow"><span /> Pedestrian accessibility audit</p>
+        <h1>Map the barriers.<br /><em>Prioritize safer streets.</em></h1>
+        <p className="lead">CivicScan records street-level observations of barriers that affect visually impaired pedestrians. Each report combines location, photo evidence and stated assumptions, so teams can decide which improvements to make first.</p>
+        <div className="actions"><Link className="button primary" href="/scan"><ScanLine size={19} /> Start a street scan</Link><Link className="button secondary" href="/dashboard"><MapPinned size={19} /> View barrier dashboard</Link></div>
       </div>
       <div className="hero-map panel">
-        <div className="panel-heading"><span className="tile-icon"><MapPinned size={19} /></span><div><h2>Burgas, Bulgaria</h2><p>Infrastructure overview</p></div><span className="pill">Demo preview</span></div>
+        <div className="panel-heading"><span className="tile-icon"><MapPinned size={19} /></span><div><h2>Alexandrovska Street, Burgas</h2><p>Demo focus area</p></div><span className="pill">Synthetic demo</span></div>
         <div className="map-body"><Schematic reports={[]} illustrative /></div>
         <div className="legend">{["low", "moderate", "high", "critical"].map((level) => <span key={level}><i className={`dot ${level}`} />{level}</span>)}</div>
       </div>
     </section>
     <section className="home-grid" aria-label="How CivicScan works">
-      <article className="panel feature"><Activity /><h2>Collect evidence</h2><p>Start a pedestrian scan or file a manual report with a photo and location.</p></article>
-      <article className="panel feature"><ShieldCheck /><h2>Review observations</h2><p>Inspect candidate defects, review their evidence, and correct the report.</p></article>
-      <article className="panel feature"><Clock3 /><h2>Estimate time lost</h2><p>Combine assumed daily footfall and delay to estimate cumulative person-hours.</p></article>
+      <article className="panel feature"><Footprints /><h2>Walk the street</h2><p>Scan a route on foot with phone GPS and an optional ESP32-CAM sensor, or file a manual report for a barrier you can see.</p></article>
+      <article className="panel feature"><ClipboardCheck /><h2>Review the evidence</h2><p>Check each possible barrier against its photo, location and sensor reading before accepting it.</p></article>
+      <article className="panel feature"><ListOrdered /><h2>Prioritize improvements</h2><p>Rank barriers by physical severity, estimated delay and accessibility impact, using assumptions you can see and edit.</p></article>
     </section>
+    <section className="panel barriers" aria-labelledby="barriers-heading">
+      <div><h2 id="barriers-heading">Barriers CivicScan looks for</h2><p>Common obstacles for people walking with a long cane, a guide dog or low vision.</p></div>
+      <ul className="barrier-list">{barriers.map(({ title, detail, category }) => <li key={title}><strong>{title}</strong><p>{detail}</p><small>Report as: {categoryLabel[category]}</small></li>)}</ul>
+    </section>
+    <aside className="panel notice"><FlaskConical size={20} aria-hidden="true" /><p><strong>About the demo.</strong> The Burgas demo uses synthetic observations, placeholder markers and illustrative assumptions. It does not show real survey results, measurements or municipal decisions.</p></aside>
   </main>;
 }

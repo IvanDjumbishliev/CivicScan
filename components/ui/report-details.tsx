@@ -22,7 +22,7 @@ export function ReportDetails({ report }: { report: InfrastructureReport }) {
       <img alt={report.mode === "demo" ? "Synthetic capture evidence" : "Infrastructure capture evidence"} src={`/api/captures/${report.captureId}`} loading="lazy" />
     </div> : <p className="inline"><Camera size={17} /> No image attached</p>}
     <div className="impact-box">
-      <h3 className="inline"><Clock3 size={18} /> Estimated time lost</h3>
+      <h3 className="inline"><Clock3 size={18} /> Estimated pedestrian time lost</h3>
       <p><strong>{fmt(annual.personHours)} person-hours</strong> per year</p>
       <p>{fmt(daily.personMinutes)} person-minutes per day · {fmt(annual.personMinutes)} person-minutes · {fmt(annual.personDays, 2)} person-days · {fmt(annual.personYears, 4)} person-years per year</p>
       <p>Assumes {fmt(assumptions.peoplePerDay)} affected people per day, {fmt(assumptions.delaySeconds)} seconds of delay and {assumptions.daysPerYear} affected days per year. Estimate confidence {fmt(assumptions.confidence * 100)}%.</p>

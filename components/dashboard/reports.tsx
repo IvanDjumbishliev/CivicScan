@@ -58,13 +58,13 @@ export function Reports() {
   const filtered = reports.filter((r) => `${r.title} ${r.description} ${categoryLabel[r.category]} ${r.severity.level} ${r.status}`.toLowerCase().includes(search.toLowerCase().trim()));
   const current = filtered.find((r) => r.id === selected) ?? filtered[0];
   return <main className="shell page">
-    <header className="page-head"><div><h1>Reports</h1><p>Review evidence, update assumptions, and track resolution.</p></div><ModeSelect value={mode} onChange={setMode} /></header>
+    <header className="page-head"><div><h1>Barrier reports</h1><p>Review evidence, update assumptions, and track each barrier until it is resolved.</p></div><ModeSelect value={mode} onChange={setMode} /></header>
     <div className="dash-grid reports-grid">
-      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ClipboardList size={19} /></span><div><h2>Observations</h2><p>{mode === "demo" ? "Demo workspace" : "Live workspace"}</p></div></div>
+      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ClipboardList size={19} /></span><div><h2>Observations</h2><p>{mode === "demo" ? "Demo workspace · synthetic data" : "Live workspace"}</p></div></div>
         <div className="filter-row"><label>Search reports<input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by title, category, or severity" /></label></div>
         {error && <p className="error" role="alert">{error}</p>}
-        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button onClick={() => setSelected(r.id)} aria-pressed={current?.id === r.id}><i className={`dot ${r.severity.level}`} /><span><strong>{r.title}</strong><small>{categoryLabel[r.category]} · {r.status}</small></span></button></li>)}</ul> : <p className="empty">No matching reports.</p>}
-        <div className="queue-action"><Link className="button secondary" href={`/scan?mode=${mode}#manual-report`}><Plus size={18} /> New report</Link></div>
+        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button onClick={() => setSelected(r.id)} aria-pressed={current?.id === r.id}><i className={`dot ${r.severity.level}`} /><span><strong>{r.title}</strong><small>{categoryLabel[r.category]} · {r.status}</small></span></button></li>)}</ul> : <p className="empty">No matching barrier reports.</p>}
+        <div className="queue-action"><Link className="button secondary" href={`/scan?mode=${mode}#manual-report`}><Plus size={18} /> Report a barrier</Link></div>
       </section>
       {current && <section className="panel section"><ReportDetails report={current} /><Editor key={current.id} report={current} onSave={(updated) => setReports((old) => old.map((item) => item.id === updated.id ? updated : item))} /></section>}
     </div>

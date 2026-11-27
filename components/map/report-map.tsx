@@ -69,7 +69,7 @@ export function ReportMap({ reports, selected, onSelect }: { reports: Infrastruc
 
   return <div className="map-body">
     <div className={`leaflet-map-frame ${showTiles ? "" : "map-hidden"}`} aria-hidden={!showTiles}>
-      <div ref={container} className="leaflet-map" aria-label="Infrastructure issue map" />
+      <div ref={container} className="leaflet-map" aria-label="Pedestrian barrier map" />
     </div>
     {!showTiles && <Schematic reports={reports} selected={selected} onSelect={onSelect} />}
   </div>;

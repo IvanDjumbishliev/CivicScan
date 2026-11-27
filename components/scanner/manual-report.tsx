@@ -37,15 +37,16 @@ export function ManualReport({ mode, sessionId, captureId, location }: { mode: M
   }
 
   return <section id="manual-report" className="panel section">
-    <h2 className="inline"><ClipboardPlus size={20} /> Manual report</h2>
-    <p>{mode === "demo" ? "Demo reports and their sample assumptions stay in the demo workspace." : "Describe the visible defect. Enter traffic and delay assumptions only when you have a basis for them."}</p>
+    <h2 className="inline"><ClipboardPlus size={20} /> Report a barrier</h2>
+    <p>{mode === "demo" ? "Demo reports and their sample assumptions stay in the demo workspace." : "Describe the barrier as a pedestrian meets it. Enter footfall and delay assumptions only when you have a basis for them."}</p>
     <form onSubmit={submit} className="edit-form no-border">
-      <label>Title<input name="title" placeholder="e.g. Damaged paving at the crossing" maxLength={120} required /></label>
-      <label>Description<textarea name="description" placeholder="Describe the location or obstruction" maxLength={1000} required /></label>
+      <label>Title<input name="title" placeholder="e.g. Café tables blocking the walking line" maxLength={120} required /></label>
+      <label>Description<textarea name="description" placeholder="Where is it, and how does it affect someone walking with a cane, a guide dog or low vision?" maxLength={1000} required /></label>
       <div className="form-grid">
         <label>Category<select name="category">{category.options.map((value) => <option key={value} value={value}>{categoryLabel[value]}</option>)}</select></label>
         <label>Physical severity<select name="severity" defaultValue="moderate">{level.options.map((value) => <option key={value}>{value}</option>)}</select></label>
       </div>
+      <p className="small">Use Accessibility obstacle for blocked walking lines, head-height hazards, missing tactile paving and blocked curb ramps.</p>
       {location ? <label className="check"><input type="checkbox" name="location" defaultChecked /> Attach {mode === "demo" ? "demo" : "GPS"} location (±{fmt(location.accuracyM)} m)</label>
         : <p className="inline small"><MapPin size={16} /> Location unresolved. You can still file this report.</p>}
       {captureId && <label className="check"><input type="checkbox" name="evidence" /> Attach latest scan image and its available location evidence</label>}

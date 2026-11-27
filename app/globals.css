@@ -80,6 +80,15 @@ button.map-point:hover,.map-point[aria-pressed="true"] { border-color: #fff; z-i
 .home-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: clamp(32px, 6vw, 68px); }
 .feature { padding: 1.15rem 1.3rem; display: grid; gap: .55rem; }
 .feature svg { color: var(--accent); margin-bottom: .15rem; }
+.barriers { margin-top: 1rem; padding: 1.15rem 1.3rem; display: grid; gap: .9rem; }
+.barriers h2 { margin-bottom: .3rem; }
+.barrier-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .65rem; }
+.barrier-list li { background: #0d1925; border-radius: 8px; padding: .75rem .8rem; display: grid; gap: .3rem; align-content: start; }
+.barrier-list p { font-size: .9rem; }
+.barrier-list small { color: var(--accent); font-size: .83rem; }
+.notice { margin-top: 1rem; padding: .9rem 1.1rem; display: flex; align-items: start; gap: .65rem; }
+.notice svg { flex: 0 0 auto; color: var(--moderate); margin-top: .15rem; }
+.notice strong { color: var(--text); }
 .page { padding: 2.7rem 0 3.4rem; display: grid; gap: 1.1rem; }
 .page-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: .85rem; }
 .page-head h1 { font-size: clamp(2.5rem, 5vw, 3.4rem); letter-spacing: -.065em; margin: .25rem 0 .3rem; }

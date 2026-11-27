@@ -266,11 +266,11 @@ export function Scanner() {
   const rotation = sample?.reading.angularVelocityRadS;
 
   return <main className="shell page">
-    <header className="page-head"><div><p className="eyebrow"><span /> Field collection</p><h1>Scan</h1><p>Use CivicScan while stationary or walking safely.</p></div><ModeSelect value={mode} onChange={switchMode} disabled={restoring || busy || !!activeId} /></header>
+    <header className="page-head"><div><p className="eyebrow"><span /> Street-level observation</p><h1>Street scan</h1><p>Walk the route and let CivicScan flag possible barriers. Stay aware of traffic and use the phone only while stationary or walking safely.</p></div><ModeSelect value={mode} onChange={switchMode} disabled={restoring || busy || !!activeId} /></header>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="dash-grid scan-grid">
       <section className="panel section">
-        <div className="panel-heading flush"><span className="tile-icon"><ScanLine size={20} /></span><div><h2>Scan session</h2><p>{mode === "demo" ? "Simulated device, GPS, and measurements" : "Phone GPS and optional ESP32-CAM"}</p></div></div>
+        <div className="panel-heading flush"><span className="tile-icon"><ScanLine size={20} /></span><div><h2>Scan session</h2><p>{mode === "demo" ? "Synthetic device, GPS and measurements" : "Phone GPS and optional ESP32-CAM"}</p></div></div>
         <label>Device ID<input value={deviceId} onChange={(event) => setDeviceId(event.target.value)} disabled={restoring || busy || !!activeId} placeholder={mode === "demo" ? "Optional · defaults to built-in simulator" : "Optional · e.g. civicscan-001"} maxLength={80} /></label>
         {mode === "live" && deviceId.trim() && <label className="check"><input type="checkbox" checked={cameraConsent} onChange={(event) => setCameraConsent(event.target.checked)} disabled={!!activeId || busy} /> Enable event-triggered photos on the assigned device</label>}
         <div className="actions">
