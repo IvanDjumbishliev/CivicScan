@@ -8,6 +8,7 @@ import { api, body } from "@/lib/contracts/client";
 import { demoAssumptions, emptyAssumptions } from "@/lib/impact";
 import { AssumptionsFields, readAssumptions } from "@/components/ui/assumptions-fields";
 import { categoryLabel, fmt } from "@/components/ui/labels";
+import { severityLabel } from "@/components/ui/severity";
 
 export function ManualReport({ mode, sessionId, captureId, location }: { mode: Mode; sessionId: string | null; captureId: string | null; location: ReportInput["location"] }) {
   const [busy, setBusy] = useState(false);
@@ -44,7 +45,7 @@ export function ManualReport({ mode, sessionId, captureId, location }: { mode: M
       <label>Description<textarea name="description" placeholder="Where is it, and how does it affect someone walking with a cane, a guide dog or low vision?" maxLength={1000} required /></label>
       <div className="form-grid">
         <label>Category<select name="category">{category.options.map((value) => <option key={value} value={value}>{categoryLabel[value]}</option>)}</select></label>
-        <label>Physical severity<select name="severity" defaultValue="moderate">{level.options.map((value) => <option key={value}>{value}</option>)}</select></label>
+        <label>Physical severity<select name="severity" defaultValue="moderate">{level.options.map((value) => <option key={value} value={value}>{severityLabel[value]}</option>)}</select></label>
       </div>
       <p className="small">Use Accessibility obstacle for blocked walking lines, head-height hazards, missing tactile paving and blocked curb ramps.</p>
       {location ? <label className="check"><input type="checkbox" name="location" defaultChecked /> Attach {mode === "demo" ? "demo" : "GPS"} location (±{fmt(location.accuracyM)} m)</label>

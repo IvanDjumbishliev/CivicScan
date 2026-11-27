@@ -1,16 +1,17 @@
 import { Camera, Clock3, MapPin } from "lucide-react";
 import type { InfrastructureReport } from "@/lib/contracts";
 import { categoryLabel, fmt, sourceLabel } from "./labels";
+import { SeverityBadge, priorityText, statusLabel } from "./severity";
 
 export function ReportDetails({ report }: { report: InfrastructureReport }) {
   const { annual, daily, assumptions } = report.impact;
   return <div className="report-detail">
-    <div className="tag-row"><span className={`pill severity ${report.severity.level}`}>{report.severity.level} severity</span><span className="pill">{report.status}</span><span className="pill">{sourceLabel[report.source]}</span></div>
+    <div className="tag-row"><SeverityBadge level={report.severity.level} /><span className="pill">Status: {statusLabel[report.status]}</span><span className="pill">{sourceLabel[report.source]}</span></div>
     <h2>{report.title}</h2>
     <p>{report.description}</p>
     <dl className="details-grid">
       <div><dt>Category</dt><dd>{categoryLabel[report.category]}</dd></div>
-      <div><dt>Priority</dt><dd>{report.impact.priority} / 100</dd></div>
+      <div><dt>Priority</dt><dd><span aria-hidden="true">{report.impact.priority} / 100</span><span className="sr-only">{priorityText(report.impact.priority)}</span></dd></div>
       <div><dt>Reported</dt><dd><time dateTime={report.createdAt}>{report.createdAt.replace("T", " ").slice(0, 16)} UTC</time></dd></div>
       <div><dt>Severity confidence</dt><dd>{fmt(report.severity.confidence * 100)}%</dd></div>
     </dl>

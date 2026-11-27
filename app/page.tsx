@@ -3,6 +3,7 @@ import { ClipboardCheck, FlaskConical, Footprints, ListOrdered, MapPinned, ScanL
 import type { InfrastructureReport } from "@/lib/contracts";
 import { Schematic } from "@/components/map/schematic";
 import { categoryLabel } from "@/components/ui/labels";
+import { SeverityLegend } from "@/components/ui/severity";
 
 // Barrier types are general descriptions, not findings. Each maps to an existing report category.
 const barriers: { title: string; detail: string; category: InfrastructureReport["category"] }[] = [
@@ -14,7 +15,7 @@ const barriers: { title: string; detail: string; category: InfrastructureReport[
 ];
 
 export default function Home() {
-  return <main className="shell landing">
+  return <main id="main" tabIndex={-1} className="shell landing">
     <section className="hero">
       <div className="hero-copy">
         <p className="eyebrow"><span /> Pedestrian accessibility audit</p>
@@ -25,7 +26,7 @@ export default function Home() {
       <div className="hero-map panel">
         <div className="panel-heading"><span className="tile-icon"><MapPinned size={19} /></span><div><h2>Alexandrovska Street, Burgas</h2><p>Demo focus area</p></div><span className="pill">Synthetic demo</span></div>
         <div className="map-body"><Schematic reports={[]} illustrative /></div>
-        <div className="legend">{["low", "moderate", "high", "critical"].map((level) => <span key={level}><i className={`dot ${level}`} />{level}</span>)}</div>
+        <SeverityLegend />
       </div>
     </section>
     <section className="home-grid" aria-label="How CivicScan works">

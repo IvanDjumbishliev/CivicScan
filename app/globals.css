@@ -21,6 +21,12 @@
 body { margin: 0; color: var(--text); background: radial-gradient(ellipse at 62% -12%, #172a3a, var(--bg) 55%); min-height: 100vh; font-size: 1rem; }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* Visually hidden but announced by screen readers. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip-link { position: absolute; left: 1rem; top: -100px; z-index: 2000; background: var(--accent); color: #0a2226; font-weight: 720; padding: .7rem 1rem; border-radius: 8px; text-decoration: none; }
+.skip-link:focus { top: 1rem; outline: 3px solid var(--text); outline-offset: 2px; }
+/* main receives programmatic focus from the skip link only. */
+main:focus { outline: none; }
 h1,h2,h3,p,dl,dd { margin: 0; }
 h1,h2,h3 { line-height: 1.12; font-weight: 700; }
 h2 { font-size: 1.16rem; }
@@ -57,7 +63,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .panel-heading h2 { margin-bottom: .2rem; }
 .panel-heading p { font-size: .875rem; }
 .panel-heading .pill { margin-left: auto; }
-.pill { display: inline-flex; align-items: center; width: fit-content; border-radius: 999px; background: #203041; border: 1px solid #324a5c; color: #d0dfeb; padding: .21rem .55rem; font-size: .83rem; text-transform: capitalize; white-space: normal; }
+.pill { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; border-radius: 999px; background: #203041; border: 1px solid #324a5c; color: #d0dfeb; padding: .21rem .55rem; font-size: .83rem; text-transform: capitalize; white-space: normal; }
 .hero-map .pill { color: var(--accent); background: #133239; border-color: #265056; white-space: nowrap; }
 .map-body { position: relative; height: clamp(285px, 38vw, 450px); background: #172b37; isolate: isolate; }
 .hero-map .map-body { height: clamp(245px, 31vw, 365px); }
@@ -67,12 +73,19 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .leaflet-map .leaflet-tile-pane { filter: brightness(.78) saturate(.72); }
 .map-hidden { visibility: hidden; }
 .map-caption { position: absolute; left: .7rem; bottom: .7rem; color: #d7e9f1; background: #10212ee8; border: 1px solid #3b5261; padding: .24rem .45rem; border-radius: 5px; font-size: .8rem; }
-.map-point { position: absolute; width: 23px; height: 23px; border: 3px solid #101b24; box-shadow: 0 0 0 2px #bbf5ff38; border-radius: 50%; transform: translate(-50%,-50%); }
-button.map-point:hover,.map-point[aria-pressed="true"] { border-color: #fff; z-index: 1; }
-.legend { padding: .75rem 1rem; display: flex; flex-wrap: wrap; gap: .65rem 1rem; text-transform: capitalize; font-size: .88rem; color: #c5d4df; }
-.legend span,.inline { display: flex; align-items: center; gap: .38rem; }
+.map-point { position: absolute; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; transform: translate(-50%,-50%); }
+.map-point .severity-icon { stroke: #0b1621; stroke-width: 1.4; filter: drop-shadow(0 0 1.5px #000); }
+button.map-point:hover,.map-point[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff; z-index: 1; }
+/* Leaflet div-icon markers share the same shapes. Selected = white ring, keyboard focus = accent outline. */
+.barrier-marker svg { display: block; width: 100%; height: 100%; stroke: #0b1621; stroke-width: 1.4; filter: drop-shadow(0 0 1.5px #000); }
+.barrier-marker.selected { border-radius: 50%; box-shadow: 0 0 0 3px #fff; }
+.barrier-marker:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 50%; }
+.severity-icon { flex: 0 0 auto; overflow: visible; }
+.legend { list-style: none; margin: 0; padding: .75rem 1rem; display: flex; flex-wrap: wrap; gap: .65rem 1rem; font-size: .88rem; color: #c5d4df; }
+.legend li,.legend span,.inline { display: flex; align-items: center; gap: .38rem; }
+.result-count { padding: 0 1rem .5rem; font-size: .875rem; }
+.result-count:empty { display: none; }
 .inline svg { flex: 0 0 auto; }
-.dot { display: inline-block; border-radius: 50%; width: 9px; height: 9px; flex: 0 0 9px; background: currentColor; }
 .low { color: var(--low); }
 .moderate { color: var(--moderate); }
 .high { color: var(--high); }

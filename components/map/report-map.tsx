@@ -1,16 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { CircleMarker, Map as LeafletMap, LayerGroup } from "leaflet";
+import type { Map as LeafletMap, LayerGroup, LeafletKeyboardEvent, Marker } from "leaflet";
 import type { InfrastructureReport } from "@/lib/contracts";
-import { severityColor } from "@/components/ui/labels";
+import { barrierLabel, severityShapeSvg } from "@/components/ui/severity";
 import { Schematic } from "./schematic";
 
-export function ReportMap({ reports, selected, onSelect }: { reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void }) {
+// Marks the selected marker for both sighted users (white ring) and assistive technology (aria-pressed).
+function markSelected(marker: Marker, active: boolean) {
+  const element = marker.getElement();
+  element?.classList.toggle("selected", active);
+  element?.setAttribute("aria-pressed", String(active));
+  marker.setZIndexOffset(active ? 1000 : 0);
+}
+
+export function ReportMap({ reports, selected, onSelect, describedBy }: { reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void; describedBy?: string }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const layer = useRef<LayerGroup | null>(null);
-  const markers = useRef(new Map<string, CircleMarker>());
+  const markers = useRef(new Map<string, Marker>());
   const select = useRef(onSelect);
   const selectedRef = useRef(selected);
   const [leaflet, setLeaflet] = useState<typeof import("leaflet")>();
@@ -47,7 +55,7 @@ export function ReportMap({ reports, selected, onSelect }: { reports: Infrastruc
 
   useEffect(() => {
     selectedRef.current = selected;
-    for (const [id, marker] of markers.current) marker.setStyle({ radius: id === selected ? 13 : 9, color: id === selected ? "#fff" : "#0b1621" });
+    for (const [id, marker] of markers.current) markSelected(marker, id === selected);
   }, [selected]);
 
   useEffect(() => {
@@ -58,10 +66,19 @@ export function ReportMap({ reports, selected, onSelect }: { reports: Infrastruc
     for (const report of points) {
       const popup = document.createElement("span");
       popup.textContent = report.title;
-      const active = report.id === selectedRef.current;
-      const marker = leaflet.circleMarker([report.location!.latitude, report.location!.longitude], {
-        radius: active ? 13 : 9, color: active ? "#fff" : "#0b1621", weight: 3, fillColor: severityColor[report.severity.level], fillOpacity: 1,
-      }).bindTooltip(popup).on("click", () => select.current(report.id)).addTo(layer.current);
+      // Leaflet markers get tabindex and role="button" (circle markers cannot take focus).
+      // Leaflet only maps Enter to popups, so Enter and Space are handled here (on keydown, so Space does not scroll the page).
+      const marker = leaflet.marker([report.location!.latitude, report.location!.longitude], {
+        keyboard: true,
+        icon: leaflet.divIcon({ className: `barrier-marker ${report.severity.level}`, html: severityShapeSvg(report.severity.level), iconSize: [26, 26], iconAnchor: [13, 13] }),
+      }).bindTooltip(popup).on("click", () => select.current(report.id)).on("keydown", (event) => {
+        const { key } = (event as LeafletKeyboardEvent).originalEvent;
+        if (key !== "Enter" && key !== " ") return;
+        event.originalEvent.preventDefault();
+        select.current(report.id);
+      }).addTo(layer.current);
+      marker.getElement()?.setAttribute("aria-label", barrierLabel(report));
+      markSelected(marker, report.id === selectedRef.current);
       markers.current.set(report.id, marker);
     }
     if (points.length) map.current.fitBounds(leaflet.latLngBounds(points.map(({ location }) => [location!.latitude, location!.longitude])), { padding: [35, 35], maxZoom: 16, animate: false });
@@ -69,7 +86,7 @@ export function ReportMap({ reports, selected, onSelect }: { reports: Infrastruc
 
   return <div className="map-body">
     <div className={`leaflet-map-frame ${showTiles ? "" : "map-hidden"}`} aria-hidden={!showTiles}>
-      <div ref={container} className="leaflet-map" aria-label="Pedestrian barrier map" />
+      <div ref={container} className="leaflet-map" role="region" aria-label="Pedestrian barrier map" aria-describedby={describedBy} />
     </div>
     {!showTiles && <Schematic reports={reports} selected={selected} onSelect={onSelect} />}
   </div>;

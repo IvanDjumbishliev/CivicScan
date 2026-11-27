@@ -265,7 +265,7 @@ export function Scanner() {
   const acceleration = sample?.reading.accelerationMps2;
   const rotation = sample?.reading.angularVelocityRadS;
 
-  return <main className="shell page">
+  return <main id="main" tabIndex={-1} className="shell page">
     <header className="page-head"><div><p className="eyebrow"><span /> Street-level observation</p><h1>Street scan</h1><p>Walk the route and let CivicScan flag possible barriers. Stay aware of traffic and use the phone only while stationary or walking safely.</p></div><ModeSelect value={mode} onChange={switchMode} disabled={restoring || busy || !!activeId} /></header>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="dash-grid scan-grid">
