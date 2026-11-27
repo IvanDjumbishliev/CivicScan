@@ -1,0 +1,232 @@
+import { z } from "zod";
+import * as contract from "@/lib/contracts";
+import { repository } from "@/lib/database";
+import { activeSession, locateCapture, locateReading, makeReport, now, sessionDetail } from "@/lib/database/observations";
+import { detectCandidate } from "@/lib/sensors/candidate";
+import { estimateImpact, demoAssumptions, emptyAssumptions } from "@/lib/impact";
+import { demoProvider, liveProvider } from "@/lib/analysis";
+import { nearbyReport } from "@/lib/analysis/fusion";
+import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
+
+function ensureActive(session: contract.ScanSession) {
+  if (session.stoppedAt) throw new HttpError(409, "session_stopped", "The scan session has ended");
+}
+function ensureAssigned(session: contract.ScanSession, deviceId: string) {
+  if (session.deviceId !== deviceId) throw new HttpError(409, "device_mismatch", "Device is not assigned to this session");
+}
+function reportLocation(capture: contract.ImageCapture | null) {
+  if (!capture?.location) return null;
+  return contract.coordinates.parse(capture.location.sample);
+}
+
+export const commands = {
+  health: () => reply({ status: "ok", schemaVersion: 1 }),
+
+  async register(request: Request) {
+    const input = await json(request, contract.registration);
+    requireDevice(request, input.mode);
+    const db = repository();
+    return db.transaction(() => {
+      const old = db.get("device", input.id);
+      if (old && old.mode !== input.mode) throw new HttpError(409, "mode_mismatch", "Device ID already belongs to another mode");
+      const device = { ...input, seenAt: now(), uptimeMs: old?.uptimeMs ?? null, capabilities: old?.capabilities ?? null };
+      db.save("device", device.id, device.mode, device);
+      return reply({ device }, old ? 200 : 201);
+    });
+  },
+
+  async heartbeat(request: Request) {
+    const input = await json(request, contract.heartbeat);
+    const db = repository();
+    return db.transaction(() => {
+      const current = required(db.get("device", input.deviceId), "Device");
+      requireDevice(request, current.mode);
+      const device = { ...current, seenAt: now(), uptimeMs: input.uptimeMs, capabilities: input.capabilities };
+      db.save("device", device.id, device.mode, device);
+      return reply({ device });
+    });
+  },
+
+  activeSession(request: Request) {
+    const deviceId = contract.id.parse(new URL(request.url).searchParams.get("deviceId"));
+    const db = repository();
+    const device = required(db.get("device", deviceId), "Device");
+    requireDevice(request, device.mode);
+    return reply({ session: activeSession(db, deviceId) });
+  },
+
+  async startSession(request: Request) {
+    const input = await json(request, contract.sessionInput);
+    const db = repository();
+    return db.transaction(() => {
+      if (input.deviceId) {
+        const device = required(db.get("device", input.deviceId), "Device");
+        if (device.mode !== input.mode) throw new HttpError(409, "mode_mismatch", "Device and session must use the same mode");
+        if (activeSession(db, device.id)) throw new HttpError(409, "device_busy", "Device already has an active session");
+      }
+      const session = { ...input, id: crypto.randomUUID(), startedAt: now(), stoppedAt: null };
+      db.save("session", session.id, session.deviceId ?? "", session);
+      return reply({ session }, 201);
+    });
+  },
+
+  session(_request: Request, id: string) {
+    const db = repository();
+    return reply(sessionDetail(db, required(db.get("session", id), "Session")));
+  },
+
+  stopSession(_request: Request, id: string) {
+    const db = repository();
+    return db.transaction(() => {
+      const old = required(db.get("session", id), "Session");
+      const session = { ...old, stoppedAt: old.stoppedAt ?? now() };
+      db.save("session", id, session.deviceId ?? "", session);
+      return reply({ session });
+    });
+  },
+
+  async telemetry(request: Request) {
+    const batch = await json(request, contract.telemetryBatch);
+    const db = repository();
+    const receivedAt = now();
+    return db.transaction(() => {
+      const session = required(db.get("session", batch.sessionId), "Session");
+      requireDevice(request, session.mode);
+      ensureAssigned(session, batch.deviceId);
+      ensureActive(session);
+      const history = db.list("telemetry", session.id, 100);
+      let accepted = 0;
+      for (const reading of batch.readings) {
+        const key = `${session.id}/${batch.bootId ?? "legacy"}/${reading.sequence}`;
+        if (db.get("telemetry", key)) continue;
+        const candidate = detectCandidate(reading, history.filter((item) => item.bootId === batch.bootId));
+        const evidence = { bootId: batch.bootId, reading, receivedAt, candidate, location: null };
+        db.save("telemetry", key, session.id, evidence);
+        history.unshift(evidence);
+        accepted++;
+      }
+      return reply({ accepted, latest: history[0] ? locateReading(db, session.id, history[0]) : null });
+    });
+  },
+
+  async location(request: Request) {
+    const location = await json(request, contract.locationSample);
+    const db = repository();
+    return db.transaction(() => {
+      ensureActive(required(db.get("session", location.sessionId), "Session"));
+      db.save("location", `${location.sessionId}/${location.timestamp}`, location.sessionId, location);
+      return reply({ location }, 201);
+    });
+  },
+
+  async capture(request: Request) {
+    const contentType = request.headers.get("content-type");
+    if (!contentType?.toLowerCase().startsWith("multipart/form-data;")) throw new HttpError(415, "media_type", "Use multipart/form-data");
+    const limit = Number(process.env.CIVICSCAN_MAX_JPEG_BYTES || 1048576);
+    if (!Number.isSafeInteger(limit) || limit < 1024 || limit > 10 * 1024 * 1024) throw new HttpError(503, "upload_unconfigured", "Invalid JPEG size limit");
+    const body = await readBody(request, limit + 16 * 1024);
+    let form: FormData;
+    try { form = await new Response(new Uint8Array(body), { headers: { "Content-Type": contentType } }).formData(); }
+    catch { throw new HttpError(400, "invalid_multipart", "Malformed multipart upload"); }
+    const integer = (key: string) => {
+      const value = form.get(key);
+      return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value ?? undefined;
+    };
+    const input = contract.captureInput.parse({
+      sessionId: form.get("sessionId"), deviceId: form.get("deviceId") ?? undefined,
+      timestamp: form.get("timestamp") || null, uptimeMs: integer("uptimeMs"), sequence: integer("sequence"), bootId: form.get("bootId") ?? undefined,
+    });
+    const image = form.get("image");
+    if (!image || typeof image === "string" || image.type !== "image/jpeg") throw new HttpError(415, "media_type", "Attach a JPEG in the image field");
+    if (image.size > limit) throw new HttpError(413, "too_large", "JPEG exceeds the configured size limit");
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    if (bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) {
+      throw new HttpError(415, "media_type", "Invalid JPEG envelope");
+    }
+    const db = repository();
+    return db.transaction(() => {
+      const session = required(db.get("session", input.sessionId), "Session");
+      if (input.deviceId) {
+        requireDevice(request, session.mode);
+        ensureAssigned(session, input.deviceId);
+        if (session.mode === "live" && !session.cameraAllowed) throw new HttpError(403, "camera_disabled", "This session has not enabled device photos");
+      }
+      ensureActive(session);
+      const capture = { ...input, id: crypto.randomUUID(), bytes: bytes.length, receivedAt: now() };
+      db.save("capture", capture.id, session.id, capture);
+      db.saveImage(capture.id, bytes);
+      return reply({ capture: locateCapture(db, capture) }, 201);
+    });
+  },
+
+  photo(_request: Request, id: string) {
+    const bytes = required(repository().image(id), "JPEG");
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+  },
+
+  reports(request: Request) {
+    const raw = new URL(request.url).searchParams.get("mode");
+    const mode = raw === null ? "demo" : contract.mode.parse(raw);
+    return reply({ reports: repository().list("report", mode) });
+  },
+
+  async createReport(request: Request) {
+    const input = await json(request, contract.reportInput);
+    const db = repository();
+    return db.transaction(() => {
+      const capture = input.captureId ? locateCapture(db, required(db.get("capture", input.captureId), "Capture")) : null;
+      const sessionId = input.sessionId ?? capture?.sessionId ?? null;
+      if (sessionId) {
+        const session = required(db.get("session", sessionId), "Session");
+        if (session.mode !== input.mode || (capture && capture.sessionId !== sessionId)) throw new HttpError(409, "mode_mismatch", "Report, session and capture must belong together");
+      }
+      const report = makeReport({ ...input, sessionId, location: input.location ?? reportLocation(capture) }, "manual");
+      db.save("report", report.id, report.mode, report);
+      return reply({ report }, 201);
+    });
+  },
+
+  report(_request: Request, id: string) {
+    return reply({ report: required(repository().get("report", id), "Report") });
+  },
+
+  async patchReport(request: Request, id: string) {
+    const changes = await json(request, contract.reportPatch);
+    const db = repository();
+    return db.transaction(() => {
+      const report = { ...required(db.get("report", id), "Report"), ...changes, updatedAt: now() };
+      report.impact = estimateImpact(report.assumptions, report.severity.level);
+      db.save("report", id, report.mode, report);
+      return reply({ report });
+    });
+  },
+
+  async analyze(request: Request) {
+    const { captureId } = await json(request, contract.analyzeInput);
+    const db = repository();
+    const stored = required(db.get("capture", captureId), "Capture");
+    const session = required(db.get("session", stored.sessionId), "Session");
+    const existing = () => db.list("report", session.mode).find((report) => report.captureId === captureId && report.evidence);
+    const prior = existing();
+    if (prior?.evidence) return reply({ analysis: prior.evidence.image, report: prior });
+    const provider = session.mode === "demo" ? demoProvider : liveProvider();
+    const analysis = await provider.analyze(required(db.image(captureId), "JPEG"));
+    if (!analysis.detected || analysis.confidence < 0.5) return reply({ analysis, report: null });
+    return db.transaction(() => {
+      const capture = locateCapture(db, stored);
+      const candidate = capture.deviceId !== undefined && capture.sequence !== undefined
+        && (db.get("telemetry", `${session.id}/${capture.bootId ?? "legacy"}/${capture.sequence}`)?.candidate ?? false);
+      const report = makeReport({
+        mode: session.mode, title: analysis.category.replaceAll("-", " "), description: analysis.explanation,
+        category: analysis.category, severity: analysis.severity, sessionId: session.id, captureId,
+        assumptions: session.mode === "demo" ? demoAssumptions : emptyAssumptions, location: reportLocation(capture),
+      }, session.mode === "demo" ? "synthetic" : "image-analysis", { candidate, image: analysis, synchronization: capture.location });
+      const duplicate = existing() ?? nearbyReport(report, db.list("report", session.mode).filter((item) => item.evidence));
+      if (duplicate) return reply({ analysis, report: duplicate });
+      db.save("report", report.id, report.mode, report);
+      return reply({ analysis, report }, 201);
+    });
+  },
+};
+
+export const routeId = z.object({ id: contract.id });

@@ -1,0 +1,32 @@
+import { Camera, Clock3, MapPin } from "lucide-react";
+import type { InfrastructureReport } from "@/lib/contracts";
+import { categoryLabel, fmt, sourceLabel } from "./labels";
+
+export function ReportDetails({ report }: { report: InfrastructureReport }) {
+  const { annual, daily, assumptions } = report.impact;
+  return <div className="report-detail">
+    <div className="tag-row"><span className={`pill severity ${report.severity.level}`}>{report.severity.level} severity</span><span className="pill">{report.status}</span><span className="pill">{sourceLabel[report.source]}</span></div>
+    <h2>{report.title}</h2>
+    <p>{report.description}</p>
+    <dl className="details-grid">
+      <div><dt>Category</dt><dd>{categoryLabel[report.category]}</dd></div>
+      <div><dt>Priority</dt><dd>{report.impact.priority} / 100</dd></div>
+      <div><dt>Reported</dt><dd><time dateTime={report.createdAt}>{report.createdAt.replace("T", " ").slice(0, 16)} UTC</time></dd></div>
+      <div><dt>Severity confidence</dt><dd>{fmt(report.severity.confidence * 100)}%</dd></div>
+    </dl>
+    <p>{report.severity.explanation}</p>
+    <p className="inline"><MapPin size={17} />{report.location ? `${report.location.latitude.toFixed(5)}, ${report.location.longitude.toFixed(5)} · ±${fmt(report.location.accuracyM)} m` : "Location unresolved"}</p>
+    {report.evidence && <p>{report.evidence.candidate ? "A sensor deviation accompanied this image." : "Image-only assessment."} {report.evidence.synchronization && `Location sample delta ${report.evidence.synchronization.deltaMs} ms (±${report.evidence.synchronization.timeUncertaintyMs} ms clock allowance).`}</p>}
+    {report.captureId ? <div className="evidence">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img alt={report.mode === "demo" ? "Synthetic capture evidence" : "Infrastructure capture evidence"} src={`/api/captures/${report.captureId}`} loading="lazy" />
+    </div> : <p className="inline"><Camera size={17} /> No image attached</p>}
+    <div className="impact-box">
+      <h3 className="inline"><Clock3 size={18} /> Estimated time lost</h3>
+      <p><strong>{fmt(annual.personHours)} person-hours</strong> per year</p>
+      <p>{fmt(daily.personMinutes)} person-minutes per day · {fmt(annual.personMinutes)} person-minutes · {fmt(annual.personDays, 2)} person-days · {fmt(annual.personYears, 4)} person-years per year</p>
+      <p>Assumes {fmt(assumptions.peoplePerDay)} affected people per day, {fmt(assumptions.delaySeconds)} seconds of delay and {assumptions.daysPerYear} affected days per year. Estimate confidence {fmt(assumptions.confidence * 100)}%.</p>
+      <p className="small">Person-years express cumulative time across people. Biological life expectancy is a different measure.</p>
+    </div>
+  </div>;
+}

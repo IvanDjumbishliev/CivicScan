@@ -1,0 +1,13 @@
+/node_modules/
+/.next/
+/out/
+/coverage/
+*.tsbuildinfo
+.env*
+!.env.example
+/data/*
+!/data/.gitkeep
+.pio/
+firmware/esp32-cam/include/secrets.h
+
+/next-env.d.ts
