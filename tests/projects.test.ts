@@ -10,12 +10,12 @@ import { describe, expect, it, vi } from "vitest";
 Object.assign(globalThis, { React });
 import type { InfrastructureReport } from "@/lib/contracts";
 import { demoAssumptions, estimateImpact, summarizeReports } from "@/lib/impact";
-import { parseNear, projectsForReport, projectsQuery, projectsResponse, type PublicProject, type ReadyProjects } from "@/lib/impact/projects";
+import { defaultReviewFlag, distanceKm, parseNear, projectsForReport, projectsQuery, projectsResponse, rankProjects, reviewFlagLabel, reviewFlags, type PublicProject, type ReadyProjects } from "@/lib/impact/projects";
 import { extractStreetMentions, mentionsOfStreet, streetKey, townOfMention } from "@/lib/impact/public-projects/streets";
 import { buildIndex, inRegion, parseAmount, readDay, recentDays, toRecord, type EopRecord, type IndexState } from "@/lib/impact/public-projects/eop";
 import { matchProjects } from "@/lib/impact/public-projects/service";
 import type { Geocoder } from "@/lib/impact/public-projects/geocode";
-import { ProjectDetails, ProjectLayerToggle, ProjectPanel, ReportStreetProjects, projectLabel } from "@/components/projects/project-panel";
+import { ProjectCard, ProjectLayerToggle, ProjectPanel, ReportStreetProjects, ReviewFlagNote, projectLabel } from "@/components/projects/project-panel";
 import { Schematic } from "@/components/map/schematic";
 import { barrierLabel } from "@/components/ui/severity";
 
@@ -255,10 +255,54 @@ const ready = (projects: PublicProject[], streets: ReadyProjects["streets"] = [{
   streets, projects,
 });
 
+type FlagReport = Parameters<typeof reviewFlags>[1][number];
+const barrierAt = (id: string, status = "pending", location: FlagReport["location"] = null): FlagReport => ({ id, status, location });
+
+describe("review flag for contracted streets", () => {
+  it("defaults to two open reports within 150 m", () => {
+    expect(defaultReviewFlag).toEqual({ minOpenReports: 2, nearbyRadiusM: 150 });
+  });
+
+  it("flags a contract when enough open reports share its street", () => {
+    const flags = reviewFlags([project({ matchedReportIds: ["a", "b"] })], [barrierAt("a"), barrierAt("b", "reviewed")]);
+    expect(flags.get("contract-1-LOT-0001")).toEqual({ openReports: 2, reportIds: ["a", "b"] });
+  });
+
+  it("ignores resolved reports and stays off below the threshold", () => {
+    expect(reviewFlags([project({ matchedReportIds: ["a", "b"] })], [barrierAt("a"), barrierAt("b", "resolved")]).size).toBe(0);
+  });
+
+  it("also counts open reports near the contract's mapped position, once each", () => {
+    const near = { latitude: 42.5026, longitude: 27.4686 };
+    const far = { latitude: 42.4934, longitude: 27.4777 };
+    expect(distanceKm(near, project().location!) * 1000).toBeLessThan(150);
+    const flags = reviewFlags([project({ matchedReportIds: ["a"] })], [barrierAt("a", "pending", near), barrierAt("b", "pending", near), barrierAt("c", "pending", far)]);
+    expect(flags.get("contract-1-LOT-0001")).toEqual({ openReports: 2, reportIds: ["a", "b"] });
+  });
+
+  it("only flags awarded contracts, and honours a custom threshold", () => {
+    const reports = [barrierAt("a"), barrierAt("b"), barrierAt("c")];
+    expect(reviewFlags([project({ kind: "tender", matchedReportIds: ["a", "b", "c"] })], reports).size).toBe(0);
+    expect(reviewFlags([project({ matchedReportIds: ["a", "b"] })], reports, { minOpenReports: 3, nearbyRadiusM: 0 }).size).toBe(0);
+    expect(reviewFlags([project({ matchedReportIds: ["a", "b", "c"] })], reports, { minOpenReports: 3, nearbyRadiusM: 0 }).size).toBe(1);
+  });
+
+  it("uses neutral wording that makes no claim about the contractor", () => {
+    const html = render(ReviewFlagNote, { flag: { openReports: 3, reportIds: ["a", "b", "c"] }, street: "Александровска" });
+    expect(reviewFlagLabel).toBe("High barrier count on contracted street — review work");
+    expect(html).toContain('role="note"');
+    expect(html).toContain("3 open barrier reports on ул. „Александровска“ alongside this contract");
+    expect(html).toContain("not a finding about the contractor; the contract may cover other work");
+    expect(html).not.toMatch(/fraud|corrupt|negligen|guilty|illegal|poor quality/i);
+  });
+});
+
 describe("public procurement UI", () => {
-  it("orders a report's records: contracts, then EU-funded, then newest", () => {
-    const list = [project({ id: "a", kind: "tender", publishedOn: "2026-11-01" }), project({ id: "b", publishedOn: "2026-01-01" }), project({ id: "c", euFunded: true, publishedOn: "2025-12-01" }), project({ id: "d", matchedReportIds: ["other"] })];
-    expect(projectsForReport(list, "report-alex").map(({ id }) => id)).toEqual(["c", "b", "a"]);
+  it("ranks flagged contracts first, then by stated value, then newest", () => {
+    const list = [project({ id: "small", valueEur: 1000 }), project({ id: "none", valueEur: null }), project({ id: "big", valueEur: 900000 }), project({ id: "flagged", valueEur: 50 }), project({ id: "big-older", valueEur: 900000, publishedOn: "2025-12-01" })];
+    const flags = new Map([["flagged", { openReports: 2, reportIds: ["a", "b"] }]]);
+    expect(rankProjects(list, flags).map(({ id }) => id)).toEqual(["flagged", "big", "big-older", "small", "none"]);
+    expect(projectsForReport([...list, project({ id: "other", matchedReportIds: ["x"] })], "report-alex", flags).map(({ id }) => id)).toEqual(["flagged", "big", "big-older", "small", "none"]);
   });
 
   it("renders a labelled toggle that controls the layer", () => {
@@ -274,48 +318,66 @@ describe("public procurement UI", () => {
     expect(html).toContain('role="status">Reading ЦАИС ЕОП open data: 73 of 365 days (20%)');
   });
 
-  it("lists real records with their source and states they are not barrier metrics", () => {
+  it("leads each card with the value, then title, street and a direct link", () => {
+    const html = render(ProjectCard, { project: project(), onShow: () => {} });
+    const order = ["€980,788", "contract value", "<h3>Ремонт на сграда", "ул. „Александровска“ № 120 · Contract awarded 2026-10-06", "Open in ЦАИС ЕОП", "More details"].map((text) => html.indexOf(text));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain('href="https://app.eop.bg/today/590001" target="_blank" rel="noopener noreferrer"');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain("Show on map");
+  });
+
+  it("keeps secondary metadata behind a disclosure toggle", () => {
+    const html = render(ProjectCard, { project: project({ euFunded: true, program: "ЕФРР Програма „Развитие на регионите“ 2021-2027" }) });
+    const more = html.slice(html.indexOf('<details class="project-more">'));
+    for (const text of ["Buyer", "ОБЩИНА БУРГАС", "Contractor", "СТРОИТЕЛ ЕООД", "ЕФРР Програма „Развитие на регионите“ 2021-2027", "00083-2026-0101", 'href="https://storage.eop.bg/open-data-2026-10-06/"']) expect(more).toContain(text);
+    expect(html.slice(0, html.indexOf("<details"))).not.toContain("СТРОИТЕЛ ЕООД");
+    expect(html).toContain(">EU-funded</span>");
+  });
+
+  it("handles unpublished values and unmapped records", () => {
+    const html = render(ProjectCard, { project: project({ valueEur: null, location: null, locationPrecision: null }), onShow: () => {} });
+    expect(html).toContain("Value not published");
+    expect(html).not.toContain("Show on map");
+    expect(html).toContain("could not be located near the reported barrier");
+  });
+
+  it("shows the flag on flagged cards and summarises them in the panel", () => {
+    const flags = new Map([["contract-1-LOT-0001", { openReports: 2, reportIds: ["a", "b"] }]]);
+    const html = render(ProjectPanel, { state: { status: "ready", data: ready([project(), project({ id: "tender-2", kind: "tender", valueEur: 5 })]) }, flags, onSelect: () => {} });
+    expect(html).toContain("1 contract on streets with several open barrier reports");
+    expect(html.match(/class="project-card flagged"/g)).toHaveLength(1);
+    expect(html.indexOf("project-card flagged")).toBeLessThan(html.indexOf('class="project-card"'));
+    expect(html).toContain(reviewFlagLabel);
+  });
+
+  it("states the source and that records are not barrier metrics", () => {
     const html = render(ProjectPanel, { state: { status: "ready", data: ready([project()]) }, onSelect: () => {} });
-    expect(html).toContain("not counted in barrier metrics or the priority queue");
-    expect(html).toContain("ЦАИС ЕОП open data (Public Procurement Agency)</a>, 2025-11-28 to 2026-11-27, 3,183 Бургас records searched");
-    expect(html).toContain("Streets checked: Александровска.");
-    expect(html).toContain("Contract awarded 2026-10-06 · ул. „Александровска“ № 120 · ОБЩИНА БУРГАС");
-    expect(html.split(">ЦАИС ЕОП record</span>").length - 1).toBe(2);
+    expect(html).toContain("not counted in barrier metrics");
+    expect(html).toContain("ЦАИС ЕОП open data</a>, 2025-11-28 to 2026-11-27, 3,183 Бургас records");
+    expect(html).not.toContain("several open barrier reports");
     expect(html).not.toMatch(/sample|illustrative/i);
   });
 
   it("says plainly when no record names the streets", () => {
-    expect(render(ProjectPanel, { state: { status: "ready", data: ready([]) }, onSelect: () => {} })).toContain("No ЦАИС ЕОП record in this period names these streets.");
+    expect(render(ProjectPanel, { state: { status: "ready", data: ready([]) }, onSelect: () => {} })).toContain("No ЦАИС ЕОП record in this period names the streets of these reports.");
   });
 
-  it("links each record to ЦАИС ЕОП and the official open-data folder", () => {
-    const html = render(ProjectDetails, { project: project({ euFunded: true, program: "ЕФРР Програма „Развитие на регионите“ 2021-2027" }) });
-    expect(html).toContain('href="https://app.eop.bg/today/590001" target="_blank" rel="noopener noreferrer"');
-    expect(html).toContain('href="https://storage.eop.bg/open-data-2026-10-06/"');
-    expect(html).toContain("€980,788.25");
-    expect(html).toContain(">EU-funded</span>");
-    expect(html).toContain("ЕФРР Програма „Развитие на регионите“ 2021-2027");
-    expect(html).toContain("from the address in the record");
-  });
-
-  it("explains unmapped records", () => {
-    const html = render(ProjectDetails, { project: project({ location: null, locationPrecision: null, valueEur: null }) });
-    expect(html).toContain(">Not on map</span>");
-    expect(html).toContain("could not place this address near the reported barrier");
-    expect(html).toContain("Not published");
-  });
-
-  it("shows a report's own street records, or why there are none", () => {
+  it("shows a report's own street records with value first, or why there are none", () => {
     expect(render(ReportStreetProjects, { state: { status: "idle" }, reportId: "report-alex", onEnable: () => {} })).toContain("Find public procurement on this street");
-    const found = render(ReportStreetProjects, { state: { status: "ready", data: ready([project()]) }, reportId: "report-alex" });
+    const flags = new Map([["contract-1-LOT-0001", { openReports: 2, reportIds: ["a", "b"] }]]);
+    const found = render(ReportStreetProjects, { state: { status: "ready", data: ready([project()]) }, reportId: "report-alex", flags });
     expect(found).toContain("Public procurement on ул. „Александровска“");
-    expect(found).toContain('href="https://app.eop.bg/today/590001"');
+    expect(found).toContain("2 open barrier reports on ул. „Александровска“");
+    expect(found.indexOf("<b>€980,788</b>")).toBeLessThan(found.indexOf('href="https://app.eop.bg/today/590001"'));
+    expect(render(ReportStreetProjects, { state: { status: "ready", data: ready([project()]) }, reportId: "report-alex" })).not.toContain(reviewFlagLabel);
     expect(render(ReportStreetProjects, { state: { status: "ready", data: ready([]) }, reportId: "report-alex" })).toContain("No ЦАИС ЕОП record from 2025-11-28 to 2026-11-27 names ул. „Александровска“.");
     expect(render(ReportStreetProjects, { state: { status: "ready", data: ready([], [{ reportId: "report-alex", street: null }]) }, reportId: "report-alex" })).toContain("did not return a street name");
   });
 
   it("labels project markers as procurement records, not barriers, on the offline map", () => {
-    expect(projectLabel(project())).toMatch(/^„Ремонт на сграда.*Contract awarded 2026-10-06, ул\. „Александровска“ № 120\. Public procurement record from ЦАИС ЕОП, not a barrier observation\.$/);
+    expect(projectLabel(project())).toMatch(/^Ремонт на сграда.*Contract awarded 2026-10-06, €980,788 contract value, ул\. „Александровска“ № 120\. Public procurement record from ЦАИС ЕОП, not a barrier observation\.$/);
     const barrier: InfrastructureReport = {
       id: "b-1", mode: "demo", title: "Broken paving", description: "Synthetic.", category: "damaged-sidewalk",
       severity: { level: "moderate", confidence: 0.6, explanation: "Synthetic." }, assumptions: demoAssumptions,

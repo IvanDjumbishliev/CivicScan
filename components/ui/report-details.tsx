@@ -39,12 +39,12 @@ export function ReportDetails({ report }: { report: InfrastructureReport }) {
       </ul>
       <p className="small">Weights are a team assumption, not a validated model. Confidence is reported separately and does not change priority: severity confidence {fmt(report.severity.confidence * 100)}%, estimate confidence {fmt(assumptions.confidence * 100)}%.</p>
     </div>
-    <div className="impact-box">
-      <h3 className="inline"><Clock3 size={18} /> Estimated pedestrian time lost</h3>
+    <details className="impact-box">
+      <summary className="inline"><Clock3 size={18} /> Estimated time lost (assumption-based)</summary>
       <p><strong>{fmt(annual.personHours)} person-hours</strong> per year</p>
       <p>{fmt(daily.personMinutes)} person-minutes per day · {fmt(annual.personMinutes)} person-minutes · {fmt(annual.personDays, 2)} person-days · {fmt(annual.personYears, 4)} person-years per year</p>
       <p>Assumes {fmt(assumptions.peoplePerDay)} affected people per day, {fmt(assumptions.delaySeconds)} seconds of delay and {assumptions.daysPerYear} affected days per year. Estimate confidence {fmt(assumptions.confidence * 100)}%.</p>
       <p className="small">Person-years express cumulative time across people. Biological life expectancy is a different measure.</p>
-    </div>
+    </details>
   </div>;
 }

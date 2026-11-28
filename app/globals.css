@@ -207,3 +207,25 @@ dd { color: var(--text); font-weight: 620; }
   .metric:last-child { grid-column: 1/-1; grid-template-columns: 39px 1fr; }
   .metric:last-child .tile-icon { grid-row: span 2; }
 }
+
+.project-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
+.project-card { display: grid; gap: .35rem; padding: .8rem .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-hi); }
+.project-card.selected { border-color: #9fb0ff; box-shadow: 0 0 0 1px #9fb0ff; }
+.project-card.flagged { border-left: 4px solid var(--moderate); }
+.project-card h3 { margin: 0; font-size: .95rem; line-height: 1.4; }
+.project-value { margin: 0; color: var(--text); font-size: 1.25rem; font-weight: 750; }
+.project-value small,.project-context { color: var(--muted); font-size: .83rem; font-weight: 500; }
+.project-context { margin: 0; }
+.project-actions { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; font-size: .9rem; }
+.link-button { display: inline-flex; align-items: center; gap: .3rem; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+.project-more summary,.impact-box summary { cursor: pointer; color: var(--muted); font-size: .875rem; }
+.project-more dl { display: grid; gap: .35rem; margin: .5rem 0 0; }
+.project-more dl div { display: grid; grid-template-columns: minmax(7rem, auto) 1fr; gap: .6rem; }
+.project-more dd { margin: 0; font-size: .875rem; }
+.review-flag { display: flex; align-items: start; gap: .5rem; margin: 0; padding: .5rem .65rem; border-radius: 7px; color: #f4e3b5; background: #3a332b; border: 1px solid #6b5a3a; }
+.review-flag svg { flex: 0 0 auto; margin-top: .15rem; }
+.review-flag strong,.review-flag small { display: block; }
+.review-flag small { color: #e6d6ad; font-size: .83rem; }
+.review-summary { display: flex; align-items: center; gap: .4rem; margin: 0; color: #f4e3b5; font-weight: 650; }
+.street-project-list b { display: block; color: var(--text); }
+.impact-box summary { list-style: revert; }

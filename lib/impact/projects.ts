@@ -84,8 +84,54 @@ export function parseNear(values: readonly string[]): ReportPoint[] {
   return points;
 }
 
-/** Records matched to one report, contracts and EU-funded records first, newest first. */
-export function projectsForReport(projects: readonly PublicProject[], reportId: string) {
-  return projects.filter((project) => project.matchedReportIds.includes(reportId))
-    .sort((a, b) => Number(b.kind === "contract") - Number(a.kind === "contract") || Number(!!b.euFunded) - Number(!!a.euFunded) || b.publishedOn.localeCompare(a.publishedOn));
+/** Records whose street matches one report, in display order (see rankProjects). */
+export function projectsForReport(projects: readonly PublicProject[], reportId: string, flags?: ReadonlyMap<string, ReviewFlag>) {
+  return rankProjects(projects.filter((project) => project.matchedReportIds.includes(reportId)), flags);
+}
+
+/** Great-circle distance in kilometres. */
+export function distanceKm(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
+  const rad = Math.PI / 180;
+  const h = Math.sin((b.latitude - a.latitude) * rad / 2) ** 2
+    + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin((b.longitude - a.longitude) * rad / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * When a contracted street also carries several open barrier reports, the UI shows a neutral prompt
+ * to review the work. It is a count, not a finding: the contract may cover different work.
+ */
+export type ReviewFlagConfig = {
+  /** Open barrier reports needed on the contract's street (or nearby) to show the flag. */
+  minOpenReports: number;
+  /** Open reports within this distance of the contract's mapped position also count. */
+  nearbyRadiusM: number;
+};
+export const defaultReviewFlag: ReviewFlagConfig = { minOpenReports: 2, nearbyRadiusM: 150 };
+export const reviewFlagLabel = "High barrier count on contracted street — review work";
+
+export type ReviewFlag = { openReports: number; reportIds: string[] };
+type FlagReport = { id: string; status: string; location: { latitude: number; longitude: number } | null };
+
+/** Flags awarded contracts whose street or surroundings hold at least `minOpenReports` open barrier reports. */
+export function reviewFlags(projects: readonly PublicProject[], reports: readonly FlagReport[], config: ReviewFlagConfig = defaultReviewFlag): Map<string, ReviewFlag> {
+  const open = reports.filter((report) => report.status !== "resolved");
+  const flags = new Map<string, ReviewFlag>();
+  for (const project of projects) {
+    if (project.kind !== "contract") continue;
+    const ids = new Set(open.filter((report) => project.matchedReportIds.includes(report.id)).map(({ id }) => id));
+    if (project.location) {
+      for (const report of open) {
+        if (report.location && distanceKm(report.location, project.location) * 1000 <= config.nearbyRadiusM) ids.add(report.id);
+      }
+    }
+    if (ids.size >= config.minOpenReports) flags.set(project.id, { openReports: ids.size, reportIds: [...ids].sort() });
+  }
+  return flags;
+}
+
+/** Display order: flagged contracts first, then highest stated value, then newest. */
+export function rankProjects(projects: readonly PublicProject[], flags: ReadonlyMap<string, ReviewFlag> = new Map()) {
+  return [...projects].sort((a, b) => Number(flags.has(b.id)) - Number(flags.has(a.id))
+    || (b.valueEur ?? -1) - (a.valueEur ?? -1) || b.publishedOn.localeCompare(a.publishedOn));
 }

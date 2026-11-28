@@ -9,6 +9,8 @@ export type ReportSummary = {
   resolved: number;
   /** Open reports whose current priority meets {@link highPriorityThreshold}. */
   highPriorityOpen: number;
+  /** Open reports with critical physical severity. */
+  criticalOpen: number;
   /** Estimated cumulative person-hours per year across open reports only. */
   openAnnualPersonHours: number;
 };
@@ -28,6 +30,7 @@ export function summarizeReports(reports: readonly Pick<InfrastructureReport, "s
     open: open.length,
     resolved: reports.length - open.length,
     highPriorityOpen: open.filter((report) => currentPriority(report) >= highPriorityThreshold).length,
+    criticalOpen: open.filter((report) => report.severity.level === "critical").length,
     openAnnualPersonHours: open.reduce((total, report) => total + report.impact.annual.personHours, 0),
   };
 }

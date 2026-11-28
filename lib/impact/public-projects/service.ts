@@ -1,4 +1,4 @@
-import type { PublicProject, ReadyProjects, ReportPoint, StreetLookup } from "@/lib/impact/projects";
+import { distanceKm, type PublicProject, type ReadyProjects, type ReportPoint, type StreetLookup } from "@/lib/impact/projects";
 import { buildIndex, defaultRegion, eopBase, type EopRecord, type EopRegion, type IndexState } from "./eop";
 import { nominatimGeocoder, type Geocoder } from "./geocode";
 import { mentionsOfStreet, streetKey } from "./streets";
@@ -6,13 +6,6 @@ import { mentionsOfStreet, streetKey } from "./streets";
 const maxGeocodedRecords = 30;
 /** Geocoded positions farther than this from every matched report are treated as wrong hits. */
 const maxGeocodeDistanceKm = 5;
-
-function distanceKm(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
-  const rad = Math.PI / 180;
-  const h = Math.sin((b.latitude - a.latitude) * rad / 2) ** 2
-    + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin((b.longitude - a.longitude) * rad / 2) ** 2;
-  return 12742 * Math.asin(Math.sqrt(h));
-}
 const indexMaxAgeMs = 6 * 60 * 60 * 1000;
 
 export const indexDays = () => {
