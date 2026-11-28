@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+local_data/
+out/
+*.zip
+phone.json
+hardware.json
+merged.json
+summary.json
