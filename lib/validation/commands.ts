@@ -3,7 +3,7 @@ import * as contract from "@/lib/contracts";
 import { repository } from "@/lib/database";
 import { activeSession, locateCapture, locateReading, makeReport, now, sessionDetail } from "@/lib/database/observations";
 import { detectCandidate } from "@/lib/sensors/candidate";
-import { estimateImpact, demoAssumptions, emptyAssumptions } from "@/lib/impact";
+import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact";
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
 import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
@@ -217,9 +217,11 @@ export const commands = {
       const candidate = capture.deviceId !== undefined && capture.sequence !== undefined
         && (db.get("telemetry", `${session.id}/${capture.bootId ?? "legacy"}/${capture.sequence}`)?.candidate ?? false);
       const report = makeReport({
-        mode: session.mode, title: analysis.category.replaceAll("-", " "), description: analysis.explanation,
+        mode: session.mode, title: analysis.category.replaceAll("-", " "),
+        description: session.mode === "demo" ? analysis.explanation
+          : `${analysis.explanation} Accessibility impact starts at the ${analysis.category.replaceAll("-", " ")} default (${imageAssumptions(analysis.category).accessibility}); footfall is unknown. Adjust after review.`.slice(0, 1000),
         category: analysis.category, severity: analysis.severity, sessionId: session.id, captureId,
-        assumptions: session.mode === "demo" ? demoAssumptions : emptyAssumptions, location: reportLocation(capture),
+        assumptions: session.mode === "demo" ? demoAssumptions : imageAssumptions(analysis.category), location: reportLocation(capture),
       }, session.mode === "demo" ? "synthetic" : "image-analysis", { candidate, image: analysis, synchronization: capture.location });
       const duplicate = existing() ?? nearbyReport(report, db.list("report", session.mode).filter((item) => item.evidence));
       if (duplicate) return reply({ analysis, report: duplicate });

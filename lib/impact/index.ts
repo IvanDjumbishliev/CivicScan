@@ -7,6 +7,18 @@ export const highPriorityThreshold = 70;
 
 export const emptyAssumptions: Assumptions = { peoplePerDay: 0, delaySeconds: 0, daysPerYear: 365, accessibility: 0, confidence: 0 };
 export const demoAssumptions: Assumptions = { peoplePerDay: 200, delaySeconds: 30, daysPerYear: 365, accessibility: 0.6, confidence: 0.5 };
+
+/**
+ * Accessibility starting values for reports created from a photo, taken from the team rubric in the
+ * report form (0.75 = "likely trip or collision", 0.5 = "forces a detour or unexpected contact").
+ * A category default, not a measurement: confidence stays low, footfall and delay stay unknown (0),
+ * and reviewers are expected to adjust it.
+ */
+export const categoryAccessibility: Record<InfrastructureReport["category"], number> = {
+  pothole: 0.75, "damaged-sidewalk": 0.75, "accessibility-obstacle": 0.75, "uneven-road": 0.5, other: 0.25,
+};
+export const imageAssumptions = (category: InfrastructureReport["category"]): Assumptions =>
+  ({ ...emptyAssumptions, accessibility: categoryAccessibility[category], confidence: 0.25 });
 export const severityValues: Record<SeverityAssessment["level"], number> = { low: 0.25, moderate: 0.5, high: 0.75, critical: 1 };
 
 export type PriorityConfig = {

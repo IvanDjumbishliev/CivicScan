@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
-import { Camera, Cpu, ListOrdered, LocateFixed, Play, Square, Volume2 } from "lucide-react";
+import { Camera, ImageUp, Cpu, ListOrdered, LocateFixed, Play, Square, Volume2 } from "lucide-react";
 import { analyzeResponse, locationResponse, sessionDetail, sessionResponse, type AnalysisResult, type LocationSample, type ScanSession, type SessionDetail } from "@/lib/contracts";
 import { api, body, uploadJpeg } from "@/lib/contracts/client";
 import { analyzePixels, heuristicLabel } from "@/lib/analysis/heuristic";
@@ -253,8 +253,10 @@ export function Scanner() {
         showFix(fix);
         await api("/api/locations", locationResponse, body(fix)).catch(() => null);
       }
-      await uploadJpeg("", id, blob, takenAt);
+      const uploaded = await uploadJpeg("", id, blob, takenAt);
       setDetail(await api(`/api/sessions/${id}`, sessionDetail));
+      // Straight to the server check so a confirmed barrier becomes a report without another tap.
+      await check(uploaded.id, !!fix);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not upload the image.");
     } finally {
@@ -262,19 +264,28 @@ export function Scanner() {
     }
   }
 
+  /** Server check (local AI, or the pixel check if it is unavailable); creates a pending report when it finds a barrier. */
+  async function check(captureId: string, located: boolean) {
+    setAnalysisMessage("Checking the photo on the server…");
+    setAnalysisReport("");
+    try {
+      const result = await api("/api/analyze", analyzeResponse, body({ captureId }));
+      const where = result.report?.location ? "added to the map for review" : located ? "saved for review" : "saved for review without a map position (no GPS fix)";
+      setAnalysisMessage(result.analysis.detected && result.report ? `Barrier found · ${where}.` : "No clear defect found. Nothing was reported.");
+      setAnalysisReport(result.report?.id ?? "");
+      if (result.report) reload();
+    } catch (problem) {
+      setAnalysisMessage("");
+      setError(`${problem instanceof Error ? problem.message : "Analysis failed."} The photo is saved; tap “Check again” to retry.`);
+    }
+  }
+
   async function analyze() {
     if (!detail?.capture) return;
     setMediaBusy(true);
     setError("");
-    setAnalysisMessage("");
-    setAnalysisReport("");
     try {
-      const result = await api("/api/analyze", analyzeResponse, body({ captureId: detail.capture.id }));
-      setAnalysisMessage(result.analysis.detected ? "Possible barrier · added to the map for review." : "No clear defect found.");
-      setAnalysisReport(result.report?.id ?? "");
-      if (result.report) reload();
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : "Analysis failed.");
+      await check(detail.capture.id, !!detail.capture.location);
     } finally {
       setMediaBusy(false);
     }
@@ -294,6 +305,9 @@ export function Scanner() {
           <label className={`button primary camera-button${mediaBusy ? " busy" : ""}`}><Camera size={19} /> {mediaBusy ? "Checking…" : "Take photo"}
             <input type="file" accept="image/*" capture="environment" onChange={capture} disabled={mediaBusy || restoring} className="sr-only" />
           </label>
+          <label className="button secondary"><ImageUp size={18} /> From gallery
+            <input type="file" accept="image/*" onChange={capture} disabled={mediaBusy || restoring} className="sr-only" />
+          </label>
           {activeId ? <button className="button secondary" type="button" disabled={busy || mediaBusy} onClick={stop}><Square size={17} /> Stop scan</button>
             : <button className="button secondary" type="button" disabled={restoring || busy} onClick={() => void start()}><Play size={17} /> {busy ? "Starting…" : "Start scan"}</button>}
           {!activeId && <button className="button secondary" onClick={locate} type="button"><LocateFixed size={17} /> GPS</button>}
@@ -304,14 +318,14 @@ export function Scanner() {
           {device && <> · {device.name} {linked ? "connected" : "offline"}</>}
         </p>
         <label className="check"><input type="checkbox" checked={sound} onChange={(event) => toggleSound(event.target.checked)} /> <Volume2 size={17} aria-hidden="true" /> Beep on possible barrier</label>
-        <p className="small">Photograph the surface only. Keep faces and plates out of frame.</p>
+        <p className="small">Photograph the surface only. Keep faces and plates out of frame. A gallery photo is placed at your current GPS position, not where it was taken.</p>
 
         {detail?.capture && <div className="evidence">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img alt="Latest photo of the surface" src={`/api/captures/${detail.capture.id}`} />
         </div>}
         {localCheck && <p role="status" className={`check-result${localCheck.detected ? " hit" : ""}`}><strong>{localCheck.detected ? "Possible barrier" : "No clear defect"}</strong> <small>{heuristicLabel}, verify on site · confidence {fmt(localCheck.confidence * 100, 0)}%</small></p>}
-        {detail?.capture && <button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Check &amp; add to map</button>}
+        {detail?.capture && <button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Check again</button>}
         {analysisMessage && <p role="status">{analysisMessage} {analysisReport && <Link href={`/reports?id=${analysisReport}`}>Open report</Link>}</p>}
 
         <details className="hardware">
