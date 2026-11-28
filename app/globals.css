@@ -284,3 +284,23 @@ h4 { margin: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .06
 .report-row small { color: var(--muted); font-size: .83rem; }
 .report-row b { margin-left: auto; color: var(--accent); font-size: .95rem; }
 .report-row .pill { margin-top: .3rem; }
+
+/* Stage-ready reports page */
+.reports-page { gap: .9rem; padding-top: 2rem; }
+.reports-page .page-head h1 { margin: .15rem 0 .1rem; }
+.reports-page .filter-row { grid-template-columns: 1fr; }
+.reports-page .report-list { max-height: 560px; }
+.add-panel { max-width: 760px; }
+.manual-compact .edit-form { padding-top: 0; }
+.detail-head { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: .8rem; }
+.detail-head h2 { font-size: 1.4rem; letter-spacing: -.02em; }
+.detail-score { color: var(--accent); font-size: 1.6rem; font-weight: 780; letter-spacing: -.04em; line-height: 1; white-space: nowrap; }
+.detail-text { color: var(--text); }
+.priority-box summary,.edit-box summary { cursor: pointer; color: var(--text); font-weight: 650; font-size: .92rem; }
+.priority-box[open] summary { margin-bottom: .35rem; }
+.edit-box { border-top: 1px solid var(--line); padding-top: .8rem; }
+.edit-box[open] summary { margin-bottom: .6rem; }
+.status-row { display: grid; gap: .4rem; }
+.status-row .switch { flex-wrap: wrap; width: fit-content; }
+.status-row .switch button { font-weight: 650; }
+@media (max-width: 580px) { .detail-head h2 { font-size: 1.2rem; } .detail-score { font-size: 1.35rem; } }

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CircleCheck, ExternalLink, Landmark, MapPin, X } from "lucide-react";
 import type { InfrastructureReport } from "@/lib/contracts";
 import { currentPriority } from "@/lib/impact";
-import { notDoneSignal, projectKindLabel, type PublicProject, type ReviewFlag } from "@/lib/impact/projects";
+import { notDoneSignal, projectKindLabel, type NotDoneSignal, type PublicProject, type ReviewFlag } from "@/lib/impact/projects";
 import type { ProjectsState } from "@/components/ui/use-projects";
 import { categoryLabel, fmt, sourceLabel } from "@/components/ui/labels";
 import { SeverityBadge, priorityText, statusLabel } from "@/components/ui/severity";
@@ -26,6 +26,20 @@ function Procurement({ state, projects }: { state: ProjectsState; projects: Publ
   </div>;
 }
 
+/** Matched procurement on the report's street plus the NOT DONE / RESOLVED indicator. */
+export function StreetSignal({ report, signal, state }: { report: Pick<InfrastructureReport, "status">; signal: NotDoneSignal | null; state: ProjectsState }) {
+  return <>
+    <div className="card-section"><h4 className="inline"><Landmark size={15} aria-hidden="true" /> Public procurement on this street</h4><Procurement state={state} projects={signal?.projects ?? null} /></div>
+    {report.status === "resolved" ? <p className="status-flag done"><CircleCheck size={16} aria-hidden="true" /> RESOLVED</p>
+      : <div className={`status-flag${signal?.red ? " red" : ""}`} role="note">
+        <strong>NOT DONE</strong>
+        <small>{signal?.red
+          ? `Public money on record + ${signal.nearbyOpen} open reports on this street. Street-level signal to verify on site, not a legal or completion verdict.`
+          : signal ? `${signal.nearbyOpen} open report${signal.nearbyOpen === 1 ? "" : "s"} here${signal.projects.length ? "" : ", no matched procurement"}.` : "Open barrier report."}</small>
+      </div>}
+  </>;
+}
+
 /**
  * Compact card for the report selected on the map or in the queue: barrier facts, the matched public
  * procurement on its street, and a NOT DONE indicator.
@@ -37,7 +51,6 @@ export function ReportCard({ report, reports, state, flags, onClose }: {
   const signal = state.status === "ready" ? notDoneSignal(report, reports, state.data, flags) : null;
   const where = signal?.street ? `ул. „${signal.street}“` : report.location ? `${report.location.latitude.toFixed(4)}, ${report.location.longitude.toFixed(4)}` : "Location unresolved";
   const priority = currentPriority(report);
-  const resolved = report.status === "resolved";
   return <section id="selected-barrier" className="report-card" aria-label={`Selected barrier: ${report.title}`}>
     <div className="card-head">
       <div><h3>{report.title}</h3><p className="card-meta"><MapPin size={14} aria-hidden="true" /> {where} · {categoryLabel[report.category]}</p></div>
@@ -46,14 +59,7 @@ export function ReportCard({ report, reports, state, flags, onClose }: {
     </div>
     <div className="tag-row"><SeverityBadge level={report.severity.level} /><span className="pill">{statusLabel[report.status]}</span><SyntheticTag report={report} /></div>
     <p className="small">{isSynthetic(report) ? "Synthetic demo data." : `${sourceLabel[report.source]}.`} Verify on site before acting.</p>
-    <div className="card-section"><h4 className="inline"><Landmark size={15} aria-hidden="true" /> Public procurement on this street</h4><Procurement state={state} projects={signal?.projects ?? null} /></div>
-    {resolved ? <p className="status-flag done"><CircleCheck size={16} aria-hidden="true" /> RESOLVED</p>
-      : <div className={`status-flag${signal?.red ? " red" : ""}`} role="note">
-        <strong>NOT DONE</strong>
-        <small>{signal?.red
-          ? `Public money on record + ${signal.nearbyOpen} open reports on this street. Street-level signal to verify on site, not a legal or completion verdict.`
-          : signal ? `${signal.nearbyOpen} open report${signal.nearbyOpen === 1 ? "" : "s"} here${signal.projects.length ? "" : ", no matched procurement"}.` : "Open barrier report."}</small>
-      </div>}
+    <StreetSignal report={report} signal={signal} state={state} />
     <Link className="card-link" href={`/reports?id=${report.id}`}>Full report →</Link>
   </section>;
 }
