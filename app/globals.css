@@ -229,3 +229,35 @@ dd { color: var(--text); font-weight: 620; }
 .review-summary { display: flex; align-items: center; gap: .4rem; margin: 0; color: #f4e3b5; font-weight: 650; }
 .street-project-list b { display: block; color: var(--text); }
 .impact-box summary { list-style: revert; }
+
+/* Stage-ready dashboard: tighter rhythm, map card. */
+.dashboard { gap: .9rem; padding-top: 2rem; }
+.dashboard .page-head h1 { margin: .15rem 0 .1rem; }
+.dashboard .metric { padding: .85rem 1rem; }
+.map-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .55rem 1rem; border-top: 1px solid var(--line); }
+.map-controls .legend { padding: 0; }
+.map-hint { padding: .1rem 1rem 1rem; font-size: .9rem; }
+.report-card { display: grid; gap: .6rem; margin: 0 1rem 1rem; padding: .9rem 1rem; border: 1px solid #36566a; border-radius: 11px; background: var(--panel-hi); box-shadow: 0 10px 30px #050b1466; animation: card-in .16s ease-out; }
+@keyframes card-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .report-card { animation: none; } }
+.card-head { display: grid; grid-template-columns: 1fr auto auto; align-items: start; gap: .7rem; }
+.card-head h3 { font-size: 1.12rem; }
+.card-meta { display: flex; align-items: center; gap: .3rem; margin-top: .25rem; font-size: .88rem; }
+.card-score { font-size: 1.7rem; line-height: 1; color: var(--accent); letter-spacing: -.04em; }
+.icon-button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 7px; background: #0d1925; color: var(--muted); cursor: pointer; }
+.icon-button:hover { color: var(--text); border-color: var(--accent); }
+.card-section { display: grid; gap: .35rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+h4 { margin: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.card-project { display: grid; gap: .15rem; }
+.card-project a { font-size: .92rem; font-weight: 600; line-height: 1.35; }
+.card-project small { color: var(--muted); font-size: .8rem; }
+.card-budget { color: var(--text); font-size: 1.35rem; font-weight: 760; letter-spacing: -.02em; }
+.card-budget small { color: var(--muted); font-size: .8rem; font-weight: 500; letter-spacing: 0; }
+.status-flag { display: grid; gap: .15rem; margin: 0; padding: .55rem .75rem; border-radius: 8px; background: #1a2733; border: 1px solid #3a4f60; color: var(--text); }
+.status-flag strong { font-size: 1rem; letter-spacing: .08em; }
+.status-flag small { color: var(--muted); font-size: .83rem; line-height: 1.4; }
+.status-flag.red { background: #3d1620; border: 2px solid #ff4d6a; }
+.status-flag.red strong { color: #ff6b84; }
+.status-flag.red small { color: #ffd2da; }
+.status-flag.done { display: flex; align-items: center; gap: .4rem; color: var(--low); font-weight: 720; letter-spacing: .08em; }
+.card-link { font-size: .9rem; font-weight: 650; width: fit-content; }

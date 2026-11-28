@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { streetKey } from "@/lib/impact/public-projects/streets";
 
 /**
  * Public procurement records (ЦАИС ЕОП open data) matched to the street of a barrier report.
@@ -134,4 +135,30 @@ export function reviewFlags(projects: readonly PublicProject[], reports: readonl
 export function rankProjects(projects: readonly PublicProject[], flags: ReadonlyMap<string, ReviewFlag> = new Map()) {
   return [...projects].sort((a, b) => Number(flags.has(b.id)) - Number(flags.has(a.id))
     || (b.valueEur ?? -1) - (a.valueEur ?? -1) || b.publishedOn.localeCompare(a.publishedOn));
+}
+
+/**
+ * "Not done" signal for one open report: public money is on record for its street (a matched ЦАИС ЕОП
+ * record) while more than one open barrier report sits on the same street or within the review radius.
+ * A street-level prompt to verify on site; it is not a legal or completion verdict.
+ */
+export type NotDoneSignal = {
+  street: string | null;
+  /** Records whose street matches this report, in display order. */
+  projects: PublicProject[];
+  /** Open reports on the same street or within `nearbyRadiusM`, this one included. */
+  nearbyOpen: number;
+  /** Matched record AND more than one nearby open report AND this report is not resolved. */
+  red: boolean;
+};
+
+export function notDoneSignal(report: FlagReport, reports: readonly FlagReport[], data: Pick<ReadyProjects, "streets" | "projects">, flags?: ReadonlyMap<string, ReviewFlag>, config: ReviewFlagConfig = defaultReviewFlag): NotDoneSignal {
+  const streetOf = (id: string) => data.streets.find((item) => item.reportId === id)?.street ?? null;
+  const street = streetOf(report.id);
+  const key = street ? streetKey(street) : null;
+  const nearbyOpen = reports.filter((other) => other.status !== "resolved" && (other.id === report.id
+    || (key !== null && streetKey(streetOf(other.id) ?? "") === key)
+    || (!!report.location && !!other.location && distanceKm(report.location, other.location) * 1000 <= config.nearbyRadiusM))).length;
+  const projects = projectsForReport(data.projects, report.id, flags);
+  return { street, projects, nearbyOpen, red: report.status !== "resolved" && projects.length > 0 && nearbyOpen > 1 };
 }

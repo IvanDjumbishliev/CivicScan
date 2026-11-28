@@ -10,13 +10,14 @@ import { describe, expect, it, vi } from "vitest";
 Object.assign(globalThis, { React });
 import type { InfrastructureReport } from "@/lib/contracts";
 import { demoAssumptions, estimateImpact, summarizeReports } from "@/lib/impact";
-import { defaultReviewFlag, distanceKm, parseNear, projectsForReport, projectsQuery, projectsResponse, rankProjects, reviewFlagLabel, reviewFlags, type PublicProject, type ReadyProjects } from "@/lib/impact/projects";
+import { defaultReviewFlag, distanceKm, notDoneSignal, parseNear, projectsForReport, projectsQuery, projectsResponse, rankProjects, reviewFlagLabel, reviewFlags, type PublicProject, type ReadyProjects } from "@/lib/impact/projects";
 import { extractStreetMentions, mentionsOfStreet, streetKey, townOfMention } from "@/lib/impact/public-projects/streets";
 import { buildIndex, inRegion, parseAmount, readDay, recentDays, toRecord, type EopRecord, type IndexState } from "@/lib/impact/public-projects/eop";
 import { matchProjects } from "@/lib/impact/public-projects/service";
 import type { Geocoder } from "@/lib/impact/public-projects/geocode";
 import { ProjectCard, ProjectLayerToggle, ProjectPanel, ReportStreetProjects, ReviewFlagNote, projectLabel } from "@/components/projects/project-panel";
 import { Schematic } from "@/components/map/schematic";
+import { ReportCard } from "@/components/projects/report-card";
 import { barrierLabel } from "@/components/ui/severity";
 
 function render<P extends object>(component: React.FunctionComponent<P>, props: P) {
@@ -308,7 +309,7 @@ describe("public procurement UI", () => {
   it("renders a labelled toggle that controls the layer", () => {
     const off = render(ProjectLayerToggle, { checked: false, onChange: () => {}, count: 3 });
     expect(off).toContain('aria-controls="project-layer"');
-    expect(off).toContain("Show public procurement on reported streets");
+    expect(off).toContain("Procurement layer");
     expect(off).not.toContain("(3)");
     expect(render(ProjectLayerToggle, { checked: true, onChange: () => {}, count: 3 })).toContain("(3)");
   });
@@ -391,5 +392,47 @@ describe("public procurement UI", () => {
     expect(html).toMatch(/class="map-point project" aria-label="[^"]*not a barrier observation\."[^>]*aria-pressed="true"/);
     expect(summarizeReports([barrier])).toMatchObject({ total: 1, open: 1 });
     expect(render(Schematic, { reports: [] })).not.toContain("map-point project");
+  });
+});
+
+describe("NOT DONE signal and report card", () => {
+  const near = { latitude: 42.4992, longitude: 27.4715 };
+  const far = { latitude: 42.52, longitude: 27.50 };
+  const streets = [{ reportId: "report-alex", street: "Александровска" }, { reportId: "other-alex", street: "ул. „Александровска“" }, { reportId: "elsewhere", street: "Васил Левски" }];
+
+  it("is red only with a matched record and more than one open report on the street or nearby", () => {
+    const alex = barrierAt("report-alex", "pending", near);
+    const data = ready([project()], streets);
+    expect(notDoneSignal(alex, [alex], data)).toMatchObject({ street: "Александровска", nearbyOpen: 1, red: false });
+    expect(notDoneSignal(alex, [alex, barrierAt("other-alex", "pending", far)], data)).toMatchObject({ nearbyOpen: 2, red: true });
+    expect(notDoneSignal(alex, [alex, barrierAt("elsewhere", "pending", { latitude: 42.4996, longitude: 27.4715 })], data)).toMatchObject({ nearbyOpen: 2, red: true });
+    expect(notDoneSignal(alex, [alex, barrierAt("other-alex", "resolved", far)], data).red).toBe(false);
+    expect(notDoneSignal(alex, [alex, barrierAt("other-alex", "pending", far)], ready([], streets))).toMatchObject({ nearbyOpen: 2, red: false, projects: [] });
+    expect(notDoneSignal(barrierAt("report-alex", "resolved", near), [barrierAt("other-alex", "pending", far)], data).red).toBe(false);
+  });
+
+  const report = (overrides: Partial<InfrastructureReport> = {}): InfrastructureReport => ({
+    id: "report-alex", mode: "demo", title: "Broken paving", description: "Synthetic.", category: "damaged-sidewalk",
+    severity: { level: "moderate", confidence: 0.6, explanation: "Synthetic." }, assumptions: demoAssumptions,
+    location: { ...near, accuracyM: 8 }, sessionId: null, captureId: null,
+    createdAt: "2026-11-28T10:00:00.000Z", updatedAt: "2026-11-28T10:00:00.000Z", status: "pending", source: "synthetic",
+    impact: estimateImpact(demoAssumptions, "moderate"), evidence: null, ...overrides,
+  });
+  const card = (props: Partial<React.ComponentProps<typeof ReportCard>>) => render(ReportCard, { report: report(), reports: [report()], state: { status: "ready", data: ready([project()], streets) }, mode: "demo", onClose: () => {}, ...props });
+
+  it("shows report facts, the matched project name and budget, and a red NOT DONE with a neutral note", () => {
+    const html = card({ reports: [report(), report({ id: "other-alex", location: { ...far, accuracyM: 8 } })] });
+    for (const text of ["Broken paving", "ул. „Александровска“", "Synthetic demo", "Verify on site", "€980,788", "Ремонт на сграда", 'class="status-flag red"', "NOT DONE", "not a legal or completion verdict", 'aria-label="Close details"']) expect(html).toContain(text);
+    expect(html).not.toMatch(/fraud|corrupt|negligen|guilty|illegal/i);
+  });
+
+  it("falls back cleanly without a match, while loading, and for resolved reports", () => {
+    const none = card({ state: { status: "ready", data: ready([], streets) } });
+    expect(none).toContain("No ЦАИС ЕОП record names this street.");
+    expect(none).toContain('class="status-flag"');
+    expect(card({ state: { status: "indexing", done: 73, total: 365 } })).toContain("Reading ЦАИС ЕОП open data… 20%");
+    const done = card({ report: report({ status: "resolved" }) });
+    expect(done).toContain("RESOLVED");
+    expect(done).not.toContain("NOT DONE");
   });
 });

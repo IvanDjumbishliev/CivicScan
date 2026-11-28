@@ -35,7 +35,7 @@ export function projectLabel(project: Pick<PublicProject, "title" | "kind" | "pu
 export function ProjectLayerToggle({ checked, onChange, count }: { checked: boolean; onChange: (checked: boolean) => void; count?: number }) {
   return <label className="check project-toggle">
     <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} aria-controls="project-layer" />
-    <span><ProjectIcon /> Show public procurement on reported streets{checked && count !== undefined ? ` (${count})` : ""}</span>
+    <span><ProjectIcon /> Procurement layer{checked && count !== undefined ? ` (${count})` : ""}</span>
   </label>;
 }
 
@@ -86,9 +86,9 @@ export function ProjectCard({ project, flag, selected = false, onShow }: { proje
 function Progress({ state }: { state: ProjectsState }) {
   if (state.status === "indexing") {
     const percent = state.total ? Math.round(state.done / state.total * 100) : 0;
-    return <p role="status">Reading ЦАИС ЕОП open data: {state.done} of {state.total} days ({percent}%). The first scan takes a few minutes; later lookups are instant.</p>;
+    return <p role="status">Reading ЦАИС ЕОП open data: {state.done} of {state.total} days ({percent}%)…</p>;
   }
-  if (state.status === "loading") return <p role="status">Matching public procurement records to the streets of these reports…</p>;
+  if (state.status === "loading") return <p role="status">Matching records to report streets…</p>;
   if (state.status === "error") return <p role="alert" className="error">{state.message}</p>;
   return null;
 }
@@ -106,7 +106,7 @@ export function ProjectPanel({ state, flags = noFlags, selected, onSelect }: { s
   const flagged = projects.filter((project) => flags.has(project.id)).length;
   return <section id="project-layer" className="panel section project-panel" aria-labelledby="project-layer-title">
     <div className="panel-heading flush"><span className="tile-icon project"><Landmark size={19} /></span><div><h2 id="project-layer-title">Public procurement on reported streets</h2>
-      <p>Real ЦАИС ЕОП records naming a street where a barrier was reported. Not barrier observations; not counted in barrier metrics.</p></div></div>
+      <p>Real ЦАИС ЕОП records naming a reported street · not counted in barrier metrics</p></div></div>
     <Progress state={state} />
     {state.status === "ready" && <>
       {flagged > 0 && <p className="review-summary" role="status"><AlertTriangle size={16} aria-hidden="true" /> {flagged} contract{flagged === 1 ? "" : "s"} on streets with several open barrier reports</p>}
