@@ -1,21 +1,50 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { loadProjects, type ProjectLoadResult } from "@/lib/impact/projects";
+import { projectsQuery, projectsResponse, type ReadyProjects, type ReportPoint } from "@/lib/impact/projects";
 
-/** Loads EU / public projects the first time the layer is enabled, then keeps the result. */
-export function useProjects(enabled: boolean) {
-  const [result, setResult] = useState<ProjectLoadResult | null>(null);
-  const wanted = enabled && !result;
+export type ProjectsState =
+  | { status: "idle" }
+  | { status: "indexing"; done: number; total: number }
+  | { status: "loading" }
+  | { status: "ready"; data: ReadyProjects }
+  | { status: "error"; message: string };
+
+const retryMs = 3000;
+
+/**
+ * Loads ЦАИС ЕОП records matched to the streets of `points` while `enabled`. The server builds its
+ * index on first use and answers 202 with progress meanwhile, so this polls until it is ready.
+ */
+export function useStreetProjects(points: readonly ReportPoint[], enabled: boolean) {
+  const query = projectsQuery(points);
+  const [result, setResult] = useState<{ query: string; state: ProjectsState }>({ query: "", state: { status: "idle" } });
+  const active = enabled && points.length > 0;
+
   useEffect(() => {
-    if (!wanted) return;
+    if (!active) return;
     const controller = new AbortController();
-    loadProjects({ signal: controller.signal }).then((loaded) => {
-      if (!controller.signal.aborted) setResult(loaded);
-    }).catch(() => {
-      // Only an abort reaches here; loadProjects falls back to the sample otherwise.
-    });
-    return () => controller.abort();
-  }, [wanted]);
-  return { result, loading: wanted };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const set = (state: ProjectsState) => { if (!controller.signal.aborted) setResult({ query, state }); };
+    async function load() {
+      try {
+        const response = await fetch(`/api/projects?${query}`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok && response.status !== 202) throw new Error(`Public project lookup failed (HTTP ${response.status}).`);
+        const body = projectsResponse.parse(await response.json());
+        if (body.status === "indexing") {
+          set(body);
+          timer = setTimeout(load, retryMs);
+        } else set({ status: "ready", data: body });
+      } catch (problem) {
+        if (controller.signal.aborted) return;
+        set({ status: "error", message: problem instanceof Error && !(problem instanceof SyntaxError) ? problem.message : "Public project data could not be read." });
+      }
+    }
+    setResult((current) => current.query === query && current.state.status === "ready" ? current : { query, state: { status: "loading" } });
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [active, query]);
+
+  if (!active) return { status: "idle" } as ProjectsState;
+  return result.query === query ? result.state : { status: "loading" } as ProjectsState;
 }

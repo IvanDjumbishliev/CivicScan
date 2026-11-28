@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ClipboardList, Plus, Save } from "lucide-react";
@@ -13,6 +13,9 @@ import { ReportDetails } from "@/components/ui/report-details";
 import { SeverityIcon, severityLabel, statusLabel } from "@/components/ui/severity";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
 import { useReports } from "@/components/ui/use-reports";
+import { useStreetProjects } from "@/components/ui/use-projects";
+import { ReportStreetProjects } from "@/components/projects/project-panel";
+import type { ReportPoint } from "@/lib/impact/projects";
 
 function Editor({ report, onSave }: { report: InfrastructureReport; onSave: (report: InfrastructureReport) => void }) {
   const [state, setState] = useState({ busy: false, message: "", error: false });
@@ -59,6 +62,10 @@ export function Reports() {
   const { reports, setReports, loading, error } = useReports(mode);
   const filtered = reports.filter((r) => `${r.title} ${r.description} ${categoryLabel[r.category]} ${r.severity.level} ${r.status}`.toLowerCase().includes(search.toLowerCase().trim()));
   const current = filtered.find((r) => r.id === selected) ?? filtered[0];
+  const [lookup, setLookup] = useState(false);
+  const location = current?.location;
+  const points = useMemo<ReportPoint[]>(() => current && location ? [{ id: current.id, latitude: location.latitude, longitude: location.longitude }] : [], [current, location]);
+  const projectState = useStreetProjects(points, lookup);
   return <main id="main" tabIndex={-1} className="shell page">
     <header className="page-head"><div><h1>Barrier reports</h1><p>Review evidence, update assumptions, and track each barrier until it is resolved.</p></div><ModeSelect value={mode} onChange={setMode} /></header>
     <div className="dash-grid reports-grid">
@@ -69,7 +76,7 @@ export function Reports() {
         {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul id="report-results" className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" onClick={() => setSelected(r.id)} aria-pressed={current?.id === r.id} aria-controls="selected-report"><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} severity · {categoryLabel[r.category]} · {statusLabel[r.status]}</small><SyntheticTag report={r} /></span></button></li>)}</ul> : <p id="report-results" className="empty">No matching barrier reports. Clear the search to see all reports.</p>}
         <div className="queue-action"><Link className="button secondary" href={`/scan?mode=${mode}#manual-report`}><Plus size={18} /> Report a barrier</Link></div>
       </section>
-      {current && <section id="selected-report" className="panel section" aria-label="Selected report details"><ReportDetails report={current} /><Editor key={current.id} report={current} onSave={(updated) => setReports((old) => old.map((item) => item.id === updated.id ? updated : item))} /></section>}
+      {current && <section id="selected-report" className="panel section" aria-label="Selected report details"><ReportDetails report={current} />{current.location && <ReportStreetProjects state={projectState} reportId={current.id} onEnable={() => setLookup(true)} />}<Editor key={current.id} report={current} onSave={(updated) => setReports((old) => old.map((item) => item.id === updated.id ? updated : item))} /></section>}
     </div>
   </main>;
 }

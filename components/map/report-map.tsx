@@ -5,7 +5,7 @@ import type { Map as LeafletMap, LayerGroup, LeafletKeyboardEvent, Marker } from
 import type { InfrastructureReport } from "@/lib/contracts";
 import type { PublicProject } from "@/lib/impact/projects";
 import { barrierLabel, severityShapeSvg } from "@/components/ui/severity";
-import { projectLabel, projectShapeSvg } from "@/components/projects/project-panel";
+import { projectLabel, projectShapeSvg, shortTitle } from "@/components/projects/project-panel";
 import { Schematic } from "./schematic";
 
 // Marks the selected marker for both sighted users (white ring) and assistive technology (aria-pressed).
@@ -18,7 +18,7 @@ function markSelected(marker: Marker, active: boolean) {
 
 type Props = {
   reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void; describedBy?: string;
-  /** Optional EU / public project layer, drawn with its own marker shape and selection. */
+  /** Optional public procurement layer, drawn with its own marker shape and selection. */
   projects?: PublicProject[]; selectedProject?: string; onSelectProject?: (id: string) => void;
 };
 
@@ -104,11 +104,11 @@ export function ReportMap({ reports, selected, onSelect, describedBy, projects =
     }
     for (const project of projectPoints) {
       const tooltip = document.createElement("span");
-      tooltip.textContent = `${project.title} · EU / public project`;
+      tooltip.textContent = `${shortTitle(project.title, 80)} · ЦАИС ЕОП record`;
       const choose = () => selectProject.current?.(project.id);
       const marker = leaflet.marker([project.location!.latitude, project.location!.longitude], {
         keyboard: true,
-        icon: leaflet.divIcon({ className: `project-marker ${project.origin}`, html: projectShapeSvg, iconSize: [22, 22], iconAnchor: [11, 11] }),
+        icon: leaflet.divIcon({ className: `project-marker${project.euFunded ? " eu" : ""}`, html: projectShapeSvg, iconSize: [22, 22], iconAnchor: [11, 11] }),
       }).bindTooltip(tooltip).on("click", choose).on("keydown", (event) => {
         const { key } = (event as LeafletKeyboardEvent).originalEvent;
         if (key !== "Enter" && key !== " ") return;

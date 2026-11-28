@@ -10,9 +10,9 @@ import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
 import { useReports } from "@/components/ui/use-reports";
-import { useProjects } from "@/components/ui/use-projects";
-import { ProjectLayerToggle, ProjectPanel } from "@/components/projects/project-panel";
-import type { PublicProject } from "@/lib/impact/projects";
+import { useStreetProjects } from "@/components/ui/use-projects";
+import { ProjectLayerToggle, ProjectPanel, ReportStreetProjects } from "@/components/projects/project-panel";
+import type { PublicProject, ReportPoint } from "@/lib/impact/projects";
 import { SeverityIcon, SeverityLegend, priorityText, severityLabel, statusLabel } from "@/components/ui/severity";
 import { currentPriority, defaultPriorityConfig, highPriorityThreshold, rankByCurrentPriority, summarizeReports } from "@/lib/impact";
 
@@ -26,9 +26,12 @@ export function Dashboard() {
   const { reports, loading, error } = useReports(mode);
   const [showProjects, setShowProjects] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>();
-  const projectLayer = useProjects(showProjects);
+  // Street lookups use every located report in this mode, not only the filtered ones, so filtering does not refetch.
+  const points = useMemo<ReportPoint[]>(() => reports.flatMap((r) => r.location ? [{ id: r.id, latitude: r.location.latitude, longitude: r.location.longitude }] : []), [reports]);
+  const projectState = useStreetProjects(points, showProjects);
+  const loaded = projectState.status === "ready" ? projectState.data.projects : noProjects;
   // Stable reference: a new empty array each render would rebuild markers and refit the map on every selection.
-  const projects = useMemo(() => showProjects ? projectLayer.result?.projects ?? noProjects : noProjects, [showProjects, projectLayer.result]);
+  const projects = useMemo(() => showProjects ? loaded : noProjects, [showProjects, loaded]);
   const filtered = useMemo(() => rankByCurrentPriority(reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity))), [reports, categoryFilter, severity]);
   const focused = filtered.find((r) => r.id === selected) ?? filtered[0];
   const summary = useMemo(() => summarizeReports(reports), [reports]);
@@ -46,7 +49,7 @@ export function Dashboard() {
         <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} describedBy="map-help"
           projects={projects} selectedProject={selectedProject ?? projects[0]?.id} onSelectProject={setSelectedProject} />
         <SeverityLegend />
-        <div className="project-layer-control"><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectLayer.result?.projects.length} /></div>
+        <div className="project-layer-control"><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectState.status === "ready" ? projectState.data.projects.length : undefined} /></div>
       </section>
       <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Ranked by accessibility impact ({percent(defaultPriorityConfig.accessibility)}), physical severity ({percent(defaultPriorityConfig.severity)}) and disruption ({percent(defaultPriorityConfig.time)})</p></div></div>
         <div className="filter-row"><label>Category<select value={categoryFilter} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{category.options.map((value) => <option value={value} key={value}>{categoryLabel[value]}</option>)}</select></label>
@@ -55,8 +58,8 @@ export function Dashboard() {
         {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" aria-pressed={focused?.id === r.id} aria-controls="selected-barrier" onClick={() => setSelected(r.id)}><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} severity · {categoryLabel[r.category]} · {statusLabel[r.status]}</small><SyntheticTag report={r} /></span><b title={priorityText(currentPriority(r))}><span className="sr-only">Priority </span>{currentPriority(r)}<span className="sr-only"> out of 100</span></b></button></li>)}</ul> : <p className="empty">No barriers match these filters. Choose &ldquo;All categories&rdquo; or &ldquo;All severity levels&rdquo; to widen the list.</p>}
       </section>
     </div>
-    {showProjects && <ProjectPanel result={projectLayer.result} loading={projectLayer.loading} selected={selectedProject} onSelect={setSelectedProject} />}
-    {focused && <section id="selected-barrier" className="panel section" aria-label="Selected barrier details"><ReportDetails report={focused} /><Link className="button secondary" href={`/reports?mode=${mode}&id=${focused.id}`}>Review report</Link></section>}
+    {showProjects && <ProjectPanel state={projectState} selected={selectedProject} onSelect={setSelectedProject} />}
+    {focused && <section id="selected-barrier" className="panel section" aria-label="Selected barrier details"><ReportDetails report={focused} />{focused.location && <ReportStreetProjects state={projectState} reportId={focused.id} onEnable={() => setShowProjects(true)} />}<Link className="button secondary" href={`/reports?mode=${mode}&id=${focused.id}`}>Review report</Link></section>}
     {!loading && !error && !reports.length && <section className="panel section"><p>{mode === "demo" ? "No demo reports yet. Run npm run seed:demo to load the synthetic Burgas reports, or start a demo scan." : "No live barrier reports yet. Start a street scan or report a barrier you can see."}</p><Link className="button primary" href={`/scan?mode=${mode}`}><ScanLine size={18} /> Report a barrier</Link></section>}
   </main>;
 }

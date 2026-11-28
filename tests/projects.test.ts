@@ -1,5 +1,8 @@
 import * as React from "react";
 import { createElement } from "react";
+import { mkdtemp, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -7,172 +10,312 @@ import { describe, expect, it, vi } from "vitest";
 Object.assign(globalThis, { React });
 import type { InfrastructureReport } from "@/lib/contracts";
 import { demoAssumptions, estimateImpact, summarizeReports } from "@/lib/impact";
-import { loadProjects, maxExternalProjects, normalizeProjects, sampleProjects, type ProjectLoadResult } from "@/lib/impact/projects";
-import { ProjectDetails, ProjectLayerToggle, ProjectPanel, projectLabel } from "@/components/projects/project-panel";
+import { parseNear, projectsForReport, projectsQuery, projectsResponse, type PublicProject, type ReadyProjects } from "@/lib/impact/projects";
+import { extractStreetMentions, mentionsOfStreet, streetKey, townOfMention } from "@/lib/impact/public-projects/streets";
+import { buildIndex, inRegion, parseAmount, readDay, recentDays, toRecord, type EopRecord, type IndexState } from "@/lib/impact/public-projects/eop";
+import { matchProjects } from "@/lib/impact/public-projects/service";
+import type { Geocoder } from "@/lib/impact/public-projects/geocode";
+import { ProjectDetails, ProjectLayerToggle, ProjectPanel, ReportStreetProjects, projectLabel } from "@/components/projects/project-panel";
 import { Schematic } from "@/components/map/schematic";
 import { barrierLabel } from "@/components/ui/severity";
 
 function render<P extends object>(component: React.FunctionComponent<P>, props: P) {
   return renderToStaticMarkup(createElement(component, props));
 }
-const respond = (body: unknown, status = 200) => vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
 
-// Shape proposed for `project` in data_contract.json.
-const contractRecord = {
-  id: "p-1", name: "Crossing upgrade", location: "Central district", lat: 42.5, lon: 27.47,
-  budget_eur: 120000, budget_kind: "contract", accessibility_scope: "Tactile paving", status: "in_progress",
-  source_url: "https://example.org/projects/p-1",
+// Subjects copied from ЦАИС ЕОП open data (2026), shortened.
+const dentalCentre = "„Ремонт на сграда с идентификатор 07079.612.10.1 по КККР на гр.Бургас и въвеждане на мерки за енергийна ефективност – „Дентален център I”, ул. „Александровска” № 120, гр. Бургас”";
+const waterMain = "„Подмяна водопровод етернит ф100 мм по ул. „Александровска“ от бул. „Сан Стефано“ до ул. „Левски“ – гр. Бургас“";
+const otherTown = "СМР в  дигитални клубове в гр. Варна, ул. Христо Самсаров 2А, гр. Tроян, ул. „Васил Левски “№ 129 и РД ЦРЧРРИ в гр. Бургас";
+const hospital = "„Услуги по сметосъбиране и сметоизвозване на отпадъци за нуждите на УМБАЛ „Александровска“ ЕАД“";
+
+describe("street mentions in procurement text", () => {
+  it("extracts quoted, unquoted and numbered street mentions", () => {
+    expect(extractStreetMentions(dentalCentre).map(({ name, number }) => [name, number])).toEqual([["Александровска", "120"]]);
+    expect(extractStreetMentions("гр. Бургас, ул.”Александровска” №22 „Текущ ремонт")[0]).toMatchObject({ name: "Александровска", number: "22" });
+    expect(extractStreetMentions("на ул. Десета №20, с. Димчево")[0]).toMatchObject({ name: "Десета", number: "20" });
+    expect(extractStreetMentions("подлез на бул. „Проф. Якимов”, к-с „Славейков”")[0]).toMatchObject({ name: "Проф. Якимов", number: null });
+  });
+
+  it("requires a street prefix, so institutions named after a street do not match", () => {
+    expect(extractStreetMentions(hospital)).toEqual([]);
+    expect(mentionsOfStreet(hospital, "Александровска")).toEqual([]);
+  });
+
+  it("does not read a lowercase phrase after a capitalised prefix as a street", () => {
+    expect(extractStreetMentions("Улица до кръстовище с улица „Димитър Димов“ при о.т.135").map(({ name }) => name)).toEqual(["Димитър Димов"]);
+  });
+
+  it("compares OpenStreetMap names and record spellings by key", () => {
+    expect(streetKey("улица „Александровска“")).toBe("александровска");
+    expect(streetKey("Васил Левски")).toBe(streetKey("В. Левски"));
+    expect(streetKey("бул. Проф. Яким Якимов")).toBe("якимов");
+    expect(streetKey("Княз Борис I")).toBe("борис");
+  });
+
+  it("places each mention in the town named around it", () => {
+    const [varna, troyan] = extractStreetMentions(otherTown);
+    expect(townOfMention(otherTown, varna)).toBe("Варна");
+    expect(townOfMention(otherTown, troyan)).toBe("Tроян");
+    const levski = extractStreetMentions(waterMain).find(({ name }) => name === "Левски")!;
+    expect(townOfMention(waterMain, levski)).toBe("Бургас");
+  });
+
+  it("keeps only mentions in the configured city", () => {
+    const place = { city: "Бургас", cityBuyer: true };
+    expect(mentionsOfStreet(otherTown, "Васил Левски", place)).toEqual([]);
+    expect(mentionsOfStreet(waterMain, "Левски", place)).toHaveLength(1);
+    expect(mentionsOfStreet("на ул. \"Десета\" №20, с. Димчево", "Десета", place)).toEqual([]);
+    // No town near the mention: trust it only when the buyer is in the city.
+    const noTown = "Улица до кръстовище с улица „Димитър Димов“";
+    expect(mentionsOfStreet(noTown, "Димитър Димов", place)).toHaveLength(1);
+    expect(mentionsOfStreet(noTown, "Димитър Димов", { city: "Бургас", cityBuyer: false })).toEqual([]);
+  });
+});
+
+const rawContract = {
+  noticeId: 905001, publicationDate: "2026-10-06T10:00:00", uniqueProcurementNumber: "00083-2026-0101", tenderId: 590001,
+  tenderName: dentalCentre, contractSubject: dentalCentre, typeOfContract: "Строителство", contractValue: "980788,25", contractCurrency: "EUR",
+  buyerName: "ОБЩИНА БУРГАС", isEuFunded: "Не", europeanProgram: "", lotIdentifier: "LOT-0001", supplierName: "СТРОИТЕЛ ЕООД",
+};
+const rawTender = {
+  noticeId: 930001, tenderId: 598001, subject: "Доставка на хляб за детски градини, град София", estimatedValue: "51000,00", currency: "EUR",
+  buyerName: "ДЕТСКА ГРАДИНА № 137", isEuFunded: "Да", europeanProgram: "ЕФРР Програма „Развитие на регионите“ 2021-2027", executionPlaceNuts: "BG412", lotIdentifier: null,
 };
 
-describe("project normalization", () => {
-  it("maps the data contract project record to the frontend shape", () => {
-    const { projects, rejected } = normalizeProjects([{ ...contractRecord, program: "Regional programme", summary: "Kerb work." }], "external", "example.org");
-    expect(rejected).toBe(0);
-    expect(projects[0]).toEqual({
-      id: "p-1", title: "Crossing upgrade", location: { latitude: 42.5, longitude: 27.47 }, locationLabel: "Central district",
-      program: "Regional programme", status: "in_progress", summary: "Kerb work.", accessibilityScope: "Tactile paving",
-      budgetEur: 120000, budgetKind: "contract", sourceUrl: "https://example.org/projects/p-1", sourceLabel: "example.org", origin: "external",
+describe("ЦАИС ЕОП records", () => {
+  it("parses Bulgarian decimal amounts", () => {
+    expect(parseAmount("1261577,18")).toBe(1261577.18);
+    expect(parseAmount("")).toBeNull();
+    expect(parseAmount("n/a")).toBeNull();
+  });
+
+  it("maps contract and procurement records", () => {
+    expect(toRecord(rawContract, "contract", "2026-10-06")).toMatchObject({
+      kind: "contract", day: "2026-10-06", title: dentalCentre, buyer: "ОБЩИНА БУРГАС", valueAmount: 980788.25, currency: "EUR",
+      euFunded: false, program: null, tenderId: 590001, supplier: "СТРОИТЕЛ ЕООД", contractType: "Строителство",
     });
+    expect(toRecord(rawTender, "tender", "2026-11-26")).toMatchObject({ kind: "tender", euFunded: true, program: "ЕФРР Програма „Развитие на регионите“ 2021-2027", executionNuts: "BG412", supplier: null });
+    expect(toRecord({ buyerName: "X" }, "tender", "2026-11-26")).toBeNull();
   });
 
-  it("accepts a { projects } wrapper, `fund` as programme and missing optional fields as null", () => {
-    const { projects } = normalizeProjects({ projects: [{ id: 7, title: "Bus stops", fund: "Cohesion" }] }, "external", "x");
-    expect(projects[0]).toMatchObject({ id: "7", title: "Bus stops", program: "Cohesion", location: null, status: null, budgetEur: null, sourceUrl: null });
+  it("keeps records whose buyer or text names the city", () => {
+    expect(inRegion({ buyer: "ОБЩИНА БУРГАС", title: "x" })).toBe(true);
+    expect(inRegion({ buyer: "Окръжен съд", title: "Съдебна палата - Бургас" })).toBe(true);
+    expect(inRegion({ buyer: "ДЕТСКА ГРАДИНА № 137", title: "град София" })).toBe(false);
   });
 
-  it("skips invalid and duplicate records and counts them", () => {
-    const { projects, rejected } = normalizeProjects([
-      contractRecord, contractRecord, { id: "no-name" }, { ...contractRecord, id: "bad-lat", lat: 200 }, { ...contractRecord, id: "bad-status", status: "done" }, "text", null,
-    ], "external", "x");
-    expect(projects.map(({ id }) => id)).toEqual(["p-1"]);
-    expect(rejected).toBe(6);
-  });
-
-  it("drops non-web source links so a record cannot inject a script URL", () => {
-    const { projects } = normalizeProjects([{ ...contractRecord, source_url: "javascript:alert(1)" }, { ...contractRecord, id: "p-2", source_url: "not a url" }], "external", "x");
-    expect(projects.map(({ sourceUrl }) => sourceUrl)).toEqual([null, null]);
-  });
-
-  it("caps the number of accepted records", () => {
-    const many = Array.from({ length: maxExternalProjects + 3 }, (_, i) => ({ id: `p${i}`, name: `Project ${i}` }));
-    const { projects, rejected } = normalizeProjects(many, "external", "x");
-    expect(projects).toHaveLength(maxExternalProjects);
-    expect(rejected).toBe(3);
-  });
-
-  it("returns nothing for data that is not a list", () => {
-    expect(normalizeProjects({ items: [] }, "external", "x")).toEqual({ projects: [], rejected: 0 });
+  it("lists the days before today, newest first", () => {
+    expect(recentDays(3, new Date("2026-11-28T09:00:00Z"))).toEqual(["2026-11-27", "2026-11-26", "2026-11-25"]);
   });
 });
 
-describe("project loader and fallback", () => {
-  it("uses the illustrative sample when no endpoint is configured, without fetching", async () => {
-    const fetcher = respond([]);
-    const result = await loadProjects({ url: null, fetcher });
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(result.origin).toBe("sample");
-    expect(result.projects).toEqual(sampleProjects);
-    expect(result.notice).toMatch(/illustrative sample/i);
-  });
-
-  it("loads and labels external records from a configured endpoint", async () => {
-    const result = await loadProjects({ url: "https://data.example.org/projects.json", fetcher: respond([contractRecord, { id: "x" }]) });
-    expect(result.origin).toBe("external");
-    expect(result.projects).toHaveLength(1);
-    expect(result.projects[0]).toMatchObject({ origin: "external", sourceLabel: "data.example.org" });
-    expect(result.notice).toBe("Showing 1 public project record from data.example.org. Skipped 1 invalid record.");
-  });
-
-  it.each([
-    ["an HTTP error", respond({}, 503), /unavailable \(HTTP 503\)/],
-    ["a network failure", vi.fn(async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch, /could not be loaded/],
-    ["invalid JSON", vi.fn(async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch, /could not be loaded/],
-    ["no valid records", respond([{ id: "x" }]), /no valid records/],
-  ])("falls back to the sample on %s", async (_, fetcher, notice) => {
-    const result = await loadProjects({ url: "https://data.example.org/p.json", fetcher });
-    expect(result.origin).toBe("sample");
-    expect(result.projects).toEqual(sampleProjects);
-    expect(result.notice).toMatch(notice);
-  });
-
-  it("refuses a non-web endpoint", async () => {
-    const fetcher = respond([contractRecord]);
-    const result = await loadProjects({ url: "file:///etc/passwd", fetcher });
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(result.origin).toBe("sample");
-  });
-
-  it("rethrows when the caller aborts", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    const fetcher = vi.fn(async () => { throw new DOMException("Aborted", "AbortError"); }) as unknown as typeof fetch;
-    await expect(loadProjects({ url: "https://data.example.org/p.json", fetcher, signal: controller.signal })).rejects.toThrow();
-  });
-});
-
-describe("sample projects are clearly illustrative", () => {
-  it("marks every sample record as sample, with no budget or external link", () => {
-    for (const project of sampleProjects) {
-      expect(project.origin).toBe("sample");
-      expect(project.title).toMatch(/^Sample project:/);
-      expect(project.program).toMatch(/illustrative label/);
-      expect(project.summary).toMatch(/does not describe a real project/);
-      expect(project.budgetEur).toBeNull();
-      expect(project.sourceUrl).toBeNull();
+/** Fake storage.eop.bg: one listing per day with a contracts and a procurements file. */
+function fakeStorage(days: Record<string, { contracts?: unknown[]; tenders?: unknown[] } | 404>) {
+  return vi.fn(async (input: string | URL | Request) => {
+    const url = decodeURIComponent(String(input));
+    const day = /open-data-(\d{4}-\d{2}-\d{2})\//.exec(url)?.[1] ?? "";
+    const entry = days[day];
+    if (entry === undefined || entry === 404) return new Response("<Error><Code>NoSuchBucket</Code></Error>", { status: 404 });
+    if (url.endsWith("/")) {
+      const keys = [`данни за договори, публикувани в ЦАИС ЕОП на ${day}.json`, `данни за поръчки, публикувани в ЦАИС ЕОП на ${day}.json`, `данни за анекси на ${day}.json`];
+      return new Response(`<?xml version="1.0"?><ListBucketResult>${keys.map((key) => `<Contents><Key>${key}</Key></Contents>`).join("")}</ListBucketResult>`);
     }
+    if (url.includes("анекси")) throw new Error("annexes must not be downloaded");
+    return Response.json(url.includes("договори") ? entry.contracts ?? [] : entry.tenders ?? []);
+  }) as unknown as typeof fetch;
+}
+
+describe("ЦАИС ЕОП reader and index", () => {
+  it("reads a day's contracts and procurements and keeps only city records", async () => {
+    const fetcher = fakeStorage({ "2026-10-06": { contracts: [rawContract], tenders: [rawTender] } });
+    const records = await readDay("2026-10-06", { fetcher });
+    expect(records?.map(({ kind, buyer }) => [kind, buyer])).toEqual([["contract", "ОБЩИНА БУРГАС"]]);
+  });
+
+  it("returns null for an unpublished day", async () => {
+    expect(await readDay("2026-11-27", { fetcher: fakeStorage({ "2026-11-27": 404 }) })).toBeNull();
+  });
+
+  it("caches settled days on disk and records failed days", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "civicscan-eop-test-"));
+    const today = new Date("2026-11-28T09:00:00Z");
+    const days = recentDays(6, today);
+    const storage: Parameters<typeof fakeStorage>[0] = Object.fromEntries(days.map((day) => [day, { contracts: [{ ...rawContract, noticeId: Number(day.replaceAll("-", "")) }] }]));
+    const state = (): IndexState => ({ status: "idle", done: 0, total: 0, failedDays: [], records: [], from: null, to: null, builtAt: null });
+    const first = fakeStorage(storage);
+    const built = await buildIndex(state(), { days: 6, fetcher: first, today, dir, concurrency: 2 });
+    expect(built).toMatchObject({ status: "ready", done: 6, total: 6, from: days[5], to: days[0], failedDays: [] });
+    expect(built.records).toHaveLength(6);
+    // Only days older than three days are settled and cached.
+    expect((await readdir(dir)).sort()).toEqual(days.slice(3).map((day) => `Бургас-${day}.json`).sort());
+
+    const failing = vi.fn(async (input: string | URL | Request) => {
+      if (decodeURIComponent(String(input)).includes(days[0])) throw new TypeError("network down");
+      return (fakeStorage(storage) as unknown as (i: typeof input) => Promise<Response>)(input);
+    }) as unknown as typeof fetch;
+    const rebuilt = await buildIndex(state(), { days: 6, fetcher: failing, today, dir });
+    expect(rebuilt.failedDays).toEqual([days[0]]);
+    expect(rebuilt.records).toHaveLength(5);
+    // Cached days were not downloaded again.
+    const fetched = (failing as unknown as { mock: { calls: [string][] } }).mock.calls.map(([url]) => decodeURIComponent(String(url)));
+    expect(fetched.some((url) => days.slice(3).some((day) => url.includes(day)))).toBe(false);
   });
 });
 
-describe("project layer UI", () => {
-  const sample: ProjectLoadResult = { origin: "sample", projects: [...sampleProjects], rejected: 0, notice: "Showing illustrative sample projects." };
-  const [external] = normalizeProjects([contractRecord], "external", "example.org").projects;
+const record = (overrides: Partial<EopRecord>): EopRecord => ({
+  kind: "contract", day: "2026-10-06", noticeId: 1, tenderId: 590001, lot: "LOT-0001", uniqueNumber: "00083-2026-0101", title: dentalCentre,
+  buyer: "ОБЩИНА БУРГАС", contractType: "Строителство", valueAmount: 980788.25, currency: "EUR", euFunded: false, program: null, executionNuts: null, supplier: null, ...overrides,
+});
+const index = (records: EopRecord[]): IndexState => ({ status: "ready", done: 365, total: 365, failedDays: [], records, from: "2025-11-28", to: "2026-11-27", builtAt: 1 });
 
-  it("renders a labelled toggle that controls the project layer", () => {
-    const off = render(ProjectLayerToggle, { checked: false, onChange: () => {}, count: 4 });
-    expect(off).toContain('type="checkbox"');
+function fakeGeocoder(streets: Record<string, string | null>, places: Record<string, { latitude: number; longitude: number } | null> = {}): Geocoder {
+  return {
+    streetAt: async ({ latitude, longitude }) => streets[`${latitude},${longitude}`] ?? null,
+    locate: async ({ street, number }) => {
+      const place = places[`${street}|${number ?? ""}`];
+      return place ? { ...place, precision: number ? "address" : "street" } : null;
+    },
+  };
+}
+
+describe("matching procurement records to reported streets", () => {
+  const alex = { id: "report-alex", latitude: 42.50069, longitude: 27.4695 };
+  const levski = { id: "report-levski", latitude: 42.4992, longitude: 27.4715 };
+
+  it("matches records naming the report's street and geocodes their address", async () => {
+    const result = await matchProjects([alex], index([record({}), record({ noticeId: 2, title: hospital }), record({ noticeId: 3, title: otherTown, buyer: "ЦЕНТЪР ЗА РАЗВИТИЕ" })]), {
+      geocode: fakeGeocoder({ "42.50069,27.4695": "Александровска" }, { "Александровска|120": { latitude: 42.50246, longitude: 27.46858 } }),
+    });
+    expect(result.streets).toEqual([{ reportId: "report-alex", street: "Александровска" }]);
+    expect(result.projects).toHaveLength(1);
+    expect(result.projects[0]).toMatchObject({
+      kind: "contract", streets: [{ name: "Александровска", number: "120" }], valueEur: 980788.25, matchedReportIds: ["report-alex"],
+      location: { latitude: 42.50246, longitude: 27.46858 }, locationPrecision: "address",
+      sourceUrl: "https://app.eop.bg/today/590001", dataUrl: "https://storage.eop.bg/open-data-2026-10-06/",
+    });
+    expect(result.source).toMatchObject({ city: "Бургас", daysScanned: 365, regionRecords: 3, from: "2025-11-28", to: "2026-11-27" });
+  });
+
+  it("links one record to every report whose street it names", async () => {
+    const result = await matchProjects([alex, levski], index([record({ title: waterMain, tenderId: null })]), {
+      geocode: fakeGeocoder({ "42.50069,27.4695": "Александровска", "42.4992,27.4715": "Васил Левски" }),
+    });
+    expect(result.projects).toHaveLength(1);
+    expect(result.projects[0].matchedReportIds.sort()).toEqual(["report-alex", "report-levski"]);
+    expect(result.projects[0].streets.map(({ name }) => name).sort()).toEqual(["Александровска", "Левски"]);
+    expect(result.projects[0]).toMatchObject({ sourceUrl: null, location: null });
+  });
+
+  it("drops geocoded positions far from the matched reports", async () => {
+    const result = await matchProjects([alex], index([record({})]), {
+      geocode: fakeGeocoder({ "42.50069,27.4695": "Александровска" }, { "Александровска|120": { latitude: 42.35, longitude: 27.46 } }),
+    });
+    expect(result.projects[0].location).toBeNull();
+  });
+
+  it("reports a missing street and leaves non-euro or zero values unpublished", async () => {
+    const result = await matchProjects([alex, { id: "nowhere", latitude: 0, longitude: 0 }], index([record({ valueAmount: 0 }), record({ noticeId: 9, currency: "BGN" })]), {
+      geocode: fakeGeocoder({ "42.50069,27.4695": "Александровска" }),
+    });
+    expect(result.streets).toContainEqual({ reportId: "nowhere", street: null });
+    expect(result.projects.map(({ valueEur }) => valueEur)).toEqual([null, null]);
+  });
+
+  it("produces a response the browser validator accepts", async () => {
+    const result = await matchProjects([alex], index([record({})]), { geocode: fakeGeocoder({ "42.50069,27.4695": "Александровска" }) });
+    expect(projectsResponse.parse(result)).toEqual(result);
+  });
+});
+
+describe("projects API query helpers", () => {
+  it("round-trips report points and drops malformed values", () => {
+    const query = new URLSearchParams(projectsQuery([{ id: "burgas-003", latitude: 42.4992, longitude: 27.4715 }]));
+    expect(parseNear([...query.getAll("near"), "bad", "x:91,0", "<script>:1,2", "ok:1,200"])).toEqual([{ id: "burgas-003", latitude: 42.4992, longitude: 27.4715 }]);
+  });
+
+  it("caps the number of points", () => {
+    expect(parseNear(Array.from({ length: 40 }, (_, i) => `r${i}:42.5,27.47`))).toHaveLength(25);
+  });
+
+  it("rejects script links in a response", () => {
+    const bad = { status: "ready", source: { name: "x", url: "javascript:alert(1)", city: "Бургас", from: null, to: null, daysScanned: 0, failedDays: [], regionRecords: 0 }, streets: [], projects: [] };
+    expect(projectsResponse.safeParse(bad).success).toBe(false);
+  });
+});
+
+const project = (overrides: Partial<PublicProject> = {}): PublicProject => ({
+  id: "contract-1-LOT-0001", kind: "contract", title: dentalCentre, buyer: "ОБЩИНА БУРГАС", supplier: "СТРОИТЕЛ ЕООД", publishedOn: "2026-10-06",
+  uniqueNumber: "00083-2026-0101", contractType: "Строителство", valueEur: 980788.25, euFunded: false, program: null,
+  streets: [{ name: "Александровска", number: "120" }], location: { latitude: 42.50246, longitude: 27.46858 }, locationPrecision: "address",
+  matchedReportIds: ["report-alex"], sourceUrl: "https://app.eop.bg/today/590001", dataUrl: "https://storage.eop.bg/open-data-2026-10-06/", ...overrides,
+});
+const ready = (projects: PublicProject[], streets: ReadyProjects["streets"] = [{ reportId: "report-alex", street: "Александровска" }]): ReadyProjects => ({
+  status: "ready", source: { name: "ЦАИС ЕОП open data (Public Procurement Agency)", url: "https://storage.eop.bg/", city: "Бургас", from: "2025-11-28", to: "2026-11-27", daysScanned: 365, failedDays: [], regionRecords: 3183 },
+  streets, projects,
+});
+
+describe("public procurement UI", () => {
+  it("orders a report's records: contracts, then EU-funded, then newest", () => {
+    const list = [project({ id: "a", kind: "tender", publishedOn: "2026-11-01" }), project({ id: "b", publishedOn: "2026-01-01" }), project({ id: "c", euFunded: true, publishedOn: "2025-12-01" }), project({ id: "d", matchedReportIds: ["other"] })];
+    expect(projectsForReport(list, "report-alex").map(({ id }) => id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("renders a labelled toggle that controls the layer", () => {
+    const off = render(ProjectLayerToggle, { checked: false, onChange: () => {}, count: 3 });
     expect(off).toContain('aria-controls="project-layer"');
-    expect(off).not.toContain("checked=");
-    expect(off).toContain("Show EU / public projects on the map");
-    expect(off).not.toContain("(4)");
-    const on = render(ProjectLayerToggle, { checked: true, onChange: () => {}, count: 4 });
-    expect(on).toContain('checked=""');
-    expect(on).toContain("(4)");
+    expect(off).toContain("Show public procurement on reported streets");
+    expect(off).not.toContain("(3)");
+    expect(render(ProjectLayerToggle, { checked: true, onChange: () => {}, count: 3 })).toContain("(3)");
   });
 
-  it("labels every listed sample project and explains it is not a barrier metric", () => {
-    const html = render(ProjectPanel, { result: sample, loading: false, onSelect: () => {} });
-    expect(html).toContain('id="project-layer"');
+  it("shows indexing progress while the first scan runs", () => {
+    const html = render(ProjectPanel, { state: { status: "indexing", done: 73, total: 365 }, onSelect: () => {} });
+    expect(html).toContain('role="status">Reading ЦАИС ЕОП open data: 73 of 365 days (20%)');
+  });
+
+  it("lists real records with their source and states they are not barrier metrics", () => {
+    const html = render(ProjectPanel, { state: { status: "ready", data: ready([project()]) }, onSelect: () => {} });
     expect(html).toContain("not counted in barrier metrics or the priority queue");
-    expect(html).toContain('role="status" class="notice-inline">Showing illustrative sample projects.');
-    // One tag per list row plus one in the selected-project details.
-    expect(html.split(">Illustrative sample</span>").length - 1).toBe(sampleProjects.length + 1);
-    expect(html).not.toContain("External public record");
+    expect(html).toContain("ЦАИС ЕОП open data (Public Procurement Agency)</a>, 2025-11-28 to 2026-11-27, 3,183 Бургас records searched");
+    expect(html).toContain("Streets checked: Александровска.");
+    expect(html).toContain("Contract awarded 2026-10-06 · ул. „Александровска“ № 120 · ОБЩИНА БУРГАС");
+    expect(html.split(">ЦАИС ЕОП record</span>").length - 1).toBe(2);
+    expect(html).not.toMatch(/sample|illustrative/i);
   });
 
-  it("labels external records and links their http(s) source in a new tab", () => {
-    const html = render(ProjectDetails, { project: external });
-    expect(html).toContain(">External public record</span>");
-    expect(html).toContain('href="https://example.org/projects/p-1" target="_blank" rel="noopener noreferrer"');
-    expect(html).toContain("(opens in a new tab)");
-    expect(html).toContain("€120,000 (contract value)");
+  it("says plainly when no record names the streets", () => {
+    expect(render(ProjectPanel, { state: { status: "ready", data: ready([]) }, onSelect: () => {} })).toContain("No ЦАИС ЕОП record in this period names these streets.");
   });
 
-  it("states unpublished budgets and status instead of inventing them", () => {
-    const html = render(ProjectDetails, { project: { ...external, budgetEur: null, status: null, location: null, locationLabel: null } });
-    expect(html).toContain("Budget not published");
-    expect(html).toContain("Status not published");
-    expect(html).toContain("Not published · not on the map");
+  it("links each record to ЦАИС ЕОП and the official open-data folder", () => {
+    const html = render(ProjectDetails, { project: project({ euFunded: true, program: "ЕФРР Програма „Развитие на регионите“ 2021-2027" }) });
+    expect(html).toContain('href="https://app.eop.bg/today/590001" target="_blank" rel="noopener noreferrer"');
+    expect(html).toContain('href="https://storage.eop.bg/open-data-2026-10-06/"');
+    expect(html).toContain("€980,788.25");
+    expect(html).toContain(">EU-funded</span>");
+    expect(html).toContain("ЕФРР Програма „Развитие на регионите“ 2021-2027");
+    expect(html).toContain("from the address in the record");
   });
 
-  it("shows a loading status before records arrive", () => {
-    expect(render(ProjectPanel, { result: null, loading: true, onSelect: () => {} })).toContain('role="status">Loading project records');
+  it("explains unmapped records", () => {
+    const html = render(ProjectDetails, { project: project({ location: null, locationPrecision: null, valueEur: null }) });
+    expect(html).toContain(">Not on map</span>");
+    expect(html).toContain("could not place this address near the reported barrier");
+    expect(html).toContain("Not published");
   });
 
-  it("gives project markers a spoken label that says they are not barriers", () => {
-    expect(projectLabel(sampleProjects[0])).toBe("Sample project: step-free crossings. EU or public project, Planned, Illustrative sample. Not a barrier observation.");
+  it("shows a report's own street records, or why there are none", () => {
+    expect(render(ReportStreetProjects, { state: { status: "idle" }, reportId: "report-alex", onEnable: () => {} })).toContain("Find public procurement on this street");
+    const found = render(ReportStreetProjects, { state: { status: "ready", data: ready([project()]) }, reportId: "report-alex" });
+    expect(found).toContain("Public procurement on ул. „Александровска“");
+    expect(found).toContain('href="https://app.eop.bg/today/590001"');
+    expect(render(ReportStreetProjects, { state: { status: "ready", data: ready([]) }, reportId: "report-alex" })).toContain("No ЦАИС ЕОП record from 2025-11-28 to 2026-11-27 names ул. „Александровска“.");
+    expect(render(ReportStreetProjects, { state: { status: "ready", data: ready([], [{ reportId: "report-alex", street: null }]) }, reportId: "report-alex" })).toContain("did not return a street name");
   });
 
-  it("draws project markers on the offline map separately from barrier markers", () => {
+  it("labels project markers as procurement records, not barriers, on the offline map", () => {
+    expect(projectLabel(project())).toMatch(/^„Ремонт на сграда.*Contract awarded 2026-10-06, ул\. „Александровска“ № 120\. Public procurement record from ЦАИС ЕОП, not a barrier observation\.$/);
     const barrier: InfrastructureReport = {
       id: "b-1", mode: "demo", title: "Broken paving", description: "Synthetic.", category: "damaged-sidewalk",
       severity: { level: "moderate", confidence: 0.6, explanation: "Synthetic." }, assumptions: demoAssumptions,
@@ -180,15 +323,11 @@ describe("project layer UI", () => {
       createdAt: "2026-11-28T10:00:00.000Z", updatedAt: "2026-11-28T10:00:00.000Z", status: "pending", source: "synthetic",
       impact: estimateImpact(demoAssumptions, "moderate"), evidence: null,
     };
-    const html = render(Schematic, { reports: [barrier], projects: [...sampleProjects], selectedProject: "sample-project-2", onSelectProject: () => {} });
-    expect(html.match(/class="map-point project"/g)).toHaveLength(sampleProjects.length);
+    const html = render(Schematic, { reports: [barrier], projects: [project(), project({ id: "unmapped", location: null })], selectedProject: "contract-1-LOT-0001", onSelectProject: () => {} });
+    expect(html.match(/class="map-point project"/g)).toHaveLength(1);
     expect(html).toContain(`aria-label="${barrierLabel(barrier)}"`);
-    expect(html).toMatch(/aria-label="Sample project: pedestrian street resurfacing\.[^"]*"[^>]*aria-pressed="true"/);
-    // Barrier metrics only ever see barrier reports.
+    expect(html).toMatch(/class="map-point project" aria-label="[^"]*not a barrier observation\."[^>]*aria-pressed="true"/);
     expect(summarizeReports([barrier])).toMatchObject({ total: 1, open: 1 });
-  });
-
-  it("leaves the offline map without project markers when the layer is off", () => {
     expect(render(Schematic, { reports: [] })).not.toContain("map-point project");
   });
 });

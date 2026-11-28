@@ -88,9 +88,14 @@ button.map-point:hover,.map-point[aria-pressed="true"] { box-shadow: 0 0 0 3px #
 .project-layer-control { padding: 0 1rem .9rem; }
 .project-toggle span { display: flex; align-items: center; gap: .4rem; }
 .tile-icon.project { background: #1e2550; color: #b9c5ff; }
-.pill.project-origin { text-transform: none; border-style: dashed; }
-.pill.project-origin.sample { color: #f4e3b5; background: #3a332b; border-color: #6b5a3a; }
-.pill.project-origin.external { color: #c9d3ff; background: #1e2550; border-color: #46519a; }
+.pill.project-origin { text-transform: none; color: #c9d3ff; background: #1e2550; border-color: #46519a; }
+.pill.project-eu { text-transform: none; color: #ffe27a; background: #1b2a5c; border-color: #3d58b8; }
+.project-marker.eu svg rect:first-child { fill: #ffd84d; }
+.project-links { flex-wrap: wrap; gap: .4rem 1rem; }
+.street-projects { display: grid; gap: .45rem; border-top: 1px solid var(--line); padding-top: .85rem; }
+.street-projects h3 { margin: 0; }
+.street-project-list { margin: 0; padding-left: 1.1rem; display: grid; gap: .45rem; }
+.street-project-list small { display: block; color: var(--muted); font-size: .83rem; }
 .project-panel .report-list { padding: 0; max-height: 300px; }
 .project-detail { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .85rem; }
 .project-detail h3 { margin: 0; }
