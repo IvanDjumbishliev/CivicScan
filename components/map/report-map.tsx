@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Map as LeafletMap, LayerGroup, LeafletKeyboardEvent, Marker } from "leaflet";
 import type { InfrastructureReport } from "@/lib/contracts";
+import type { PublicProject } from "@/lib/impact/projects";
 import { barrierLabel, severityShapeSvg } from "@/components/ui/severity";
+import { projectLabel, projectShapeSvg } from "@/components/projects/project-panel";
 import { Schematic } from "./schematic";
 
 // Marks the selected marker for both sighted users (white ring) and assistive technology (aria-pressed).
@@ -14,17 +16,29 @@ function markSelected(marker: Marker, active: boolean) {
   marker.setZIndexOffset(active ? 1000 : 0);
 }
 
-export function ReportMap({ reports, selected, onSelect, describedBy }: { reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void; describedBy?: string }) {
+type Props = {
+  reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void; describedBy?: string;
+  /** Optional EU / public project layer, drawn with its own marker shape and selection. */
+  projects?: PublicProject[]; selectedProject?: string; onSelectProject?: (id: string) => void;
+};
+
+const noProjects: PublicProject[] = [];
+
+export function ReportMap({ reports, selected, onSelect, describedBy, projects = noProjects, selectedProject, onSelectProject }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const layer = useRef<LayerGroup | null>(null);
   const markers = useRef(new Map<string, Marker>());
+  const projectMarkers = useRef(new Map<string, Marker>());
   const select = useRef(onSelect);
+  const selectProject = useRef(onSelectProject);
   const selectedRef = useRef(selected);
+  const selectedProjectRef = useRef(selectedProject);
   const [leaflet, setLeaflet] = useState<typeof import("leaflet")>();
   const [showTiles, setShowTiles] = useState(false);
 
   useEffect(() => { select.current = onSelect; }, [onSelect]);
+  useEffect(() => { selectProject.current = onSelectProject; }, [onSelectProject]);
   useEffect(() => {
     let active = true;
     import("leaflet").then((L) => {
@@ -59,10 +73,17 @@ export function ReportMap({ reports, selected, onSelect, describedBy }: { report
   }, [selected]);
 
   useEffect(() => {
+    selectedProjectRef.current = selectedProject;
+    for (const [id, marker] of projectMarkers.current) markSelected(marker, id === selectedProject);
+  }, [selectedProject]);
+
+  useEffect(() => {
     if (!leaflet || !layer.current || !map.current) return;
     const points = reports.filter((report) => report.location);
+    const projectPoints = projects.filter((project) => project.location);
     layer.current.clearLayers();
     markers.current.clear();
+    projectMarkers.current.clear();
     for (const report of points) {
       const popup = document.createElement("span");
       popup.textContent = report.title;
@@ -81,13 +102,31 @@ export function ReportMap({ reports, selected, onSelect, describedBy }: { report
       markSelected(marker, report.id === selectedRef.current);
       markers.current.set(report.id, marker);
     }
-    if (points.length) map.current.fitBounds(leaflet.latLngBounds(points.map(({ location }) => [location!.latitude, location!.longitude])), { padding: [35, 35], maxZoom: 16, animate: false });
-  }, [leaflet, reports]);
+    for (const project of projectPoints) {
+      const tooltip = document.createElement("span");
+      tooltip.textContent = `${project.title} · EU / public project`;
+      const choose = () => selectProject.current?.(project.id);
+      const marker = leaflet.marker([project.location!.latitude, project.location!.longitude], {
+        keyboard: true,
+        icon: leaflet.divIcon({ className: `project-marker ${project.origin}`, html: projectShapeSvg, iconSize: [22, 22], iconAnchor: [11, 11] }),
+      }).bindTooltip(tooltip).on("click", choose).on("keydown", (event) => {
+        const { key } = (event as LeafletKeyboardEvent).originalEvent;
+        if (key !== "Enter" && key !== " ") return;
+        event.originalEvent.preventDefault();
+        choose();
+      }).addTo(layer.current);
+      marker.getElement()?.setAttribute("aria-label", projectLabel(project));
+      markSelected(marker, project.id === selectedProjectRef.current);
+      projectMarkers.current.set(project.id, marker);
+    }
+    const bounds: [number, number][] = [...points, ...projectPoints].map(({ location }) => [location!.latitude, location!.longitude]);
+    if (bounds.length) map.current.fitBounds(leaflet.latLngBounds(bounds), { padding: [35, 35], maxZoom: 16, animate: false });
+  }, [leaflet, reports, projects]);
 
   return <div className="map-body">
     <div className={`leaflet-map-frame ${showTiles ? "" : "map-hidden"}`} aria-hidden={!showTiles}>
       <div ref={container} className="leaflet-map" role="region" aria-label="Pedestrian barrier map" aria-describedby={describedBy} />
     </div>
-    {!showTiles && <Schematic reports={reports} selected={selected} onSelect={onSelect} />}
+    {!showTiles && <Schematic reports={reports} selected={selected} onSelect={onSelect} projects={projects} selectedProject={selectedProject} onSelectProject={onSelectProject} />}
   </div>;
 }

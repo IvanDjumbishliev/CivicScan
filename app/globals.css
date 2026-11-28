@@ -80,6 +80,20 @@ button.map-point:hover,.map-point[aria-pressed="true"] { box-shadow: 0 0 0 3px #
 .barrier-marker svg { display: block; width: 100%; height: 100%; stroke: #0b1621; stroke-width: 1.4; filter: drop-shadow(0 0 1.5px #000); }
 .barrier-marker.selected { border-radius: 50%; box-shadow: 0 0 0 3px #fff; }
 .barrier-marker:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 50%; }
+.project-icon { display: inline-block; flex: 0 0 auto; line-height: 0; }
+.project-icon svg,.project-marker svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 1.5px #000); }
+.project-marker.selected,.map-point.project[aria-pressed="true"] { border-radius: 4px; box-shadow: 0 0 0 3px #fff; }
+.project-marker:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.map-point.project { border-radius: 4px; }
+.project-layer-control { padding: 0 1rem .9rem; }
+.project-toggle span { display: flex; align-items: center; gap: .4rem; }
+.tile-icon.project { background: #1e2550; color: #b9c5ff; }
+.pill.project-origin { text-transform: none; border-style: dashed; }
+.pill.project-origin.sample { color: #f4e3b5; background: #3a332b; border-color: #6b5a3a; }
+.pill.project-origin.external { color: #c9d3ff; background: #1e2550; border-color: #46519a; }
+.project-panel .report-list { padding: 0; max-height: 300px; }
+.project-detail { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .85rem; }
+.project-detail h3 { margin: 0; }
 .severity-icon { flex: 0 0 auto; overflow: visible; }
 .legend { list-style: none; margin: 0; padding: .75rem 1rem; display: flex; flex-wrap: wrap; gap: .65rem 1rem; font-size: .88rem; color: #c5d4df; }
 .legend li,.legend span,.inline { display: flex; align-items: center; gap: .38rem; }

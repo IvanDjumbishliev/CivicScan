@@ -2,17 +2,21 @@
 
 import { useEffect, useRef } from "react";
 import type { InfrastructureReport } from "@/lib/contracts";
+import type { PublicProject } from "@/lib/impact/projects";
 import { SeverityIcon, barrierLabel } from "@/components/ui/severity";
+import { ProjectIcon, projectLabel } from "@/components/projects/project-panel";
 
 type Level = InfrastructureReport["severity"]["level"];
 
 const center = { latitude: 42.502, longitude: 27.474 };
 const scale = { latitude: 0.042, longitude: 0.06 };
-export function Schematic({ reports, selected, onSelect, illustrative = false }: {
+export function Schematic({ reports, selected, onSelect, illustrative = false, projects = [], selectedProject, onSelectProject }: {
   reports: InfrastructureReport[]; selected?: string; onSelect?: (id: string) => void; illustrative?: boolean;
+  projects?: PublicProject[]; selectedProject?: string; onSelectProject?: (id: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const located = reports.filter((r) => r.location);
+  const locatedProjects = projects.filter((project) => project.location);
+  const located: { location: { latitude: number; longitude: number } | null }[] = [...reports.filter((r) => r.location), ...locatedProjects];
   const origin = located.length && !located.some(({ location }) => Math.abs(location!.latitude - center.latitude) < 0.02 && Math.abs(location!.longitude - center.longitude) < 0.03)
     ? located[0].location! : center;
   const mapSpan = located.reduce((span, { location }) => ({
@@ -59,12 +63,19 @@ export function Schematic({ reports, selected, onSelect, illustrative = false }:
     : { role: "group", "aria-label": "Offline schematic map of barriers, approximate placement" })}>
     <canvas ref={canvas} width={900} height={520} aria-hidden="true" />
     <span className="map-caption">{illustrative ? "Burgas · illustrative markers, not real reports" : "Offline schematic · approximate placement"}</span>
-    {located.map((report) => {
+    {reports.filter((r) => r.location).map((report) => {
       const { latitude, longitude } = report.location!;
       const left = 50 + (longitude - origin.longitude) * 100 / mapSpan.longitude;
       const top = 50 - (latitude - origin.latitude) * 100 / mapSpan.latitude;
       return <button key={report.id} type="button" className={`map-point ${report.severity.level}`} aria-label={barrierLabel(report)} title={report.title} aria-pressed={selected === report.id}
         onClick={() => onSelect?.(report.id)} style={{ left: `${left}%`, top: `${top}%` }}><SeverityIcon level={report.severity.level} size={22} /></button>;
+    })}
+    {locatedProjects.map((project) => {
+      const { latitude, longitude } = project.location!;
+      const left = 50 + (longitude - origin.longitude) * 100 / mapSpan.longitude;
+      const top = 50 - (latitude - origin.latitude) * 100 / mapSpan.latitude;
+      return <button key={`project-${project.id}`} type="button" className="map-point project" aria-label={projectLabel(project)} title={project.title} aria-pressed={selectedProject === project.id}
+        onClick={() => onSelectProject?.(project.id)} style={{ left: `${left}%`, top: `${top}%` }}><ProjectIcon size={18} /></button>;
     })}
     {illustrative && ([[42, 58, "critical"], [52, 35, "high"], [49, 45, "moderate"], [59, 51, "high"], [37, 70, "low"], [37, 39, "moderate"]] as const).map(([left, top, level]: readonly [number, number, Level]) =>
       <span key={String(left) + top} className={`map-point ${level}`} aria-hidden="true" style={{ left: `${left}%`, top: `${top}%` }}><SeverityIcon level={level} size={22} /></span>)}
