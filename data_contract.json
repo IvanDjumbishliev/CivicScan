@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CivicScan data contract",
+  "$defs": {
+    "reading": {
+      "type": "object",
+      "required": ["session_id", "t_ms", "distance_mm"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "t_ms": { "type": "integer", "minimum": 0, "description": "ms since start timestamp" },
+        "distance_mm": { "type": ["integer", "null"], "description": "VL53L1X; null if out of range" },
+        "range_status": { "type": "integer" },
+        "accel": {
+          "type": "object",
+          "required": ["x", "y", "z"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "z": { "type": "number" }
+          },
+          "description": "m/s^2"
+        },
+        "gyro": {
+          "type": "object",
+          "required": ["x", "y", "z"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "z": { "type": "number" }
+          },
+          "description": "deg/s"
+        }
+      }
+    },
+    "photo_meta": {
+      "type": "object",
+      "required": ["session_id", "t_ms", "filename"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "t_ms": { "type": "integer", "minimum": 0 },
+        "filename": { "type": "string" }
+      }
+    },
+    "phone_event": {
+      "type": "object",
+      "required": ["session_id", "type", "ts_utc"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "type": { "enum": ["start", "stop", "gps"] },
+        "ts_utc": { "type": "string", "format": "date-time" },
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lon": { "type": "number", "minimum": -180, "maximum": 180 },
+        "accuracy_m": { "type": "number" }
+      },
+      "if": { "properties": { "type": { "const": "gps" } } },
+      "then": { "required": ["lat", "lon"] }
+    },
+    "tag": {
+      "type": "object",
+      "required": ["session_id", "t_ms", "kind"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "t_ms": { "type": "integer", "minimum": 0 },
+        "kind": {
+          "enum": [
+            "tactile_present",
+            "tactile_missing",
+            "tactile_damaged",
+            "obstacle",
+            "broken_surface",
+            "no_audio_signal"
+          ]
+        },
+        "note": { "type": "string" }
+      }
+    },
+    "project": {
+      "type": "object",
+      "required": ["id", "name", "source_url"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "location": { "type": "string" },
+        "lat": { "type": "number" },
+        "lon": { "type": "number" },
+        "budget_eur": { "type": ["number", "null"], "description": "null = not published" },
+        "budget_kind": { "enum": ["contract", "ceiling", "unknown"] },
+        "accessibility_scope": { "type": "string" },
+        "status": { "enum": ["proposed", "planned", "in_progress", "finished"] },
+        "source_url": { "type": "string", "format": "uri" }
+      }
+    },
+    "segment_result": {
+      "type": "object",
+      "required": ["segment_id", "session_id", "score"],
+      "properties": {
+        "segment_id": { "type": "string" },
+        "session_id": { "type": "string" },
+        "project_id": { "type": ["string", "null"] },
+        "length_m": { "type": "number" },
+        "score": { "type": "number", "minimum": 0, "maximum": 100 },
+        "extra_seconds_per_pass": { "type": "number" },
+        "assumed_passes_per_day": { "type": "number" },
+        "person_minutes_lost_per_day": { "type": "number" },
+        "eur_per_person_minute_recovered": { "type": ["number", "null"] },
+        "is_proxy": { "const": true }
+      }
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/reading" },
+    { "$ref": "#/$defs/photo_meta" },
+    { "$ref": "#/$defs/phone_event" },
+    { "$ref": "#/$defs/tag" },
+    { "$ref": "#/$defs/project" },
+    { "$ref": "#/$defs/segment_result" }
+  ]
+}
