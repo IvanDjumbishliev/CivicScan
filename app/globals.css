@@ -137,6 +137,7 @@ textarea { min-height: 85px; resize: vertical; }
 .report-list strong { font-size: .9rem; }
 .report-list small { color: var(--muted); font-size: .83rem; }
 .report-list b { margin-left: auto; color: var(--accent); font-size: .95rem; }
+.report-list .pill { margin-top: .3rem; }
 .queue-action { padding: 0 1rem 1rem; }
 .empty { padding: .6rem 1rem 1rem; }
 .tag-row { display: flex; flex-wrap: wrap; gap: .42rem; }

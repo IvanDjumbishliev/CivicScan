@@ -3,6 +3,7 @@ import type { InfrastructureReport } from "@/lib/contracts";
 import { categoryLabel, fmt, percent, sourceLabel } from "./labels";
 import { defaultPriorityConfig, explainPriority } from "@/lib/impact";
 import { SeverityBadge, priorityText, severityLabel, statusLabel } from "./severity";
+import { SyntheticTag } from "./synthetic-tag";
 
 export function ReportDetails({ report }: { report: InfrastructureReport }) {
   const { annual, daily, assumptions } = report.impact;
@@ -10,7 +11,7 @@ export function ReportDetails({ report }: { report: InfrastructureReport }) {
   const outdated = breakdown.priority !== report.impact.priority;
   const saturation = defaultPriorityConfig.annualMinutesAtMaximum;
   return <div className="report-detail">
-    <div className="tag-row"><SeverityBadge level={report.severity.level} /><span className="pill">Status: {statusLabel[report.status]}</span><span className="pill">{sourceLabel[report.source]}</span></div>
+    <div className="tag-row"><SeverityBadge level={report.severity.level} /><span className="pill">Status: {statusLabel[report.status]}</span><SyntheticTag report={report} />{report.source !== "synthetic" && <span className="pill">{sourceLabel[report.source]}</span>}</div>
     <h2>{report.title}</h2>
     <p>{report.description}</p>
     <dl className="details-grid">

@@ -15,6 +15,7 @@ import { Schematic } from "@/components/map/schematic";
 import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
 import { AssumptionsFields } from "@/components/ui/assumptions-fields";
+import { SyntheticTag, isSynthetic } from "@/components/ui/synthetic-tag";
 import { SeverityBadge, SeverityLegend, barrierLabel, priorityText, severityShapeSvg, statusLabel } from "@/components/ui/severity";
 
 function render<P extends object>(component: React.FunctionComponent<P>, props: P) {
@@ -119,6 +120,34 @@ describe("priority explanation", () => {
     expect(id).toBeTruthy();
     expect(html).toContain(`id="${id}" class="rubric"`);
     expect(html).toContain("an illustrative team assumption, not a validated scale");
+  });
+});
+
+describe("synthetic demo labelling", () => {
+  const count = (html: string, text: string) => html.split(text).length - 1;
+
+  it("labels a manual report in demo mode as synthetic, alongside its creation source", () => {
+    const html = render(ReportDetails, { report: report({ mode: "demo", source: "manual" }) });
+    expect(html).toContain(">Synthetic demo</span>");
+    expect(html).toContain(">Manual report</span>");
+  });
+
+  it("does not label a manual report in live mode as synthetic", () => {
+    const html = render(ReportDetails, { report: report({ mode: "live", source: "manual" }) });
+    expect(html).not.toContain("Synthetic demo");
+    expect(html).toContain(">Manual report</span>");
+  });
+
+  it("shows the synthetic label once for seeded synthetic reports", () => {
+    expect(count(render(ReportDetails, { report: report({ mode: "demo", source: "synthetic" }) }), "Synthetic demo")).toBe(1);
+  });
+
+  it("tags every demo report in lists and nothing in live mode", () => {
+    for (const source of ["manual", "synthetic", "image-analysis"] as const) {
+      expect(isSynthetic({ mode: "demo", source })).toBe(true);
+      expect(render(SyntheticTag, { report: { mode: "demo", source } })).toMatch(/^<span class="pill synthetic"><svg[^>]*aria-hidden="true"[^>]*>.*<\/svg>Synthetic demo<\/span>$/);
+    }
+    for (const source of ["manual", "image-analysis"] as const) expect(render(SyntheticTag, { report: { mode: "live", source } })).toBe("");
   });
 });
 
