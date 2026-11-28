@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { Camera, ImageUp, Cpu, ListOrdered, LocateFixed, Play, Square, Volume2 } from "lucide-react";
 import { analyzeResponse, locationResponse, sessionDetail, sessionResponse, type AnalysisResult, type LocationSample, type ScanSession, type SessionDetail } from "@/lib/contracts";
@@ -13,6 +13,7 @@ import { SyntheticTag } from "@/components/ui/synthetic-tag";
 import { useAllReports } from "@/components/ui/use-reports";
 import { ManualReport } from "./manual-report";
 import { beep, unlockBeeper } from "./beeper";
+import { locationFrom, trackGps } from "./gps-tracking";
 
 const activeScanKey = "civicscan.activeScan";
 
@@ -23,11 +24,6 @@ function rememberScan(id: string | null) {
   } catch {
     // The scan can still run when browser storage is disabled.
   }
-}
-
-function locationFrom(position: GeolocationPosition, sessionId: string): LocationSample {
-  const { latitude, longitude, accuracy } = position.coords;
-  return { sessionId, latitude, longitude, accuracyM: accuracy, timestamp: new Date(position.timestamp).toISOString() };
 }
 
 const gpsReady = () => typeof window !== "undefined" && window.isSecureContext && !!navigator.geolocation;
@@ -80,12 +76,92 @@ export function Scanner() {
   const [sound, setSound] = useState(true);
   const [location, setLocation] = useState<LocationSample | null>(null);
   const [gps, setGps] = useState("");
+  const [gpsUploadError, setGpsUploadError] = useState("");
   const { reports, loading, reload } = useAllReports();
   const soundRef = useRef(true);
-  const watch = useRef<number | null>(null);
+  const tracking = useRef<AbortController | null>(null);
+  const latestFix = useRef<LocationSample | null>(null);
+  const uploadRevision = useRef(0);
   const sessionRef = useRef<ScanSession | null>(null);
   const stopping = useRef(false);
+  const mounted = useRef(false);
   const activeId = scan && !scan.stoppedAt ? scan.id : null;
+
+  const stopTracking = useCallback(() => {
+    tracking.current?.abort();
+    tracking.current = null;
+  }, []);
+
+  const clearGps = useCallback(() => {
+    stopTracking();
+    uploadRevision.current++;
+    latestFix.current = null;
+    setLocation(null);
+    setGps("");
+    setGpsUploadError("");
+  }, [stopTracking]);
+
+  const isGpsScope = useCallback((id: string) => {
+    const session = sessionRef.current;
+    return mounted.current && !stopping.current && (session && !session.stoppedAt ? session.id : "manual") === id;
+  }, []);
+
+  const postFix = useCallback(async (sample: LocationSample, signal?: AbortSignal) => {
+    const { sessionId } = sample;
+    const isCurrent = () => !signal?.aborted && isGpsScope(sessionId);
+    if (!isCurrent()) return false;
+    const session = sessionRef.current;
+    if (session && session.id === sessionId && Date.parse(sample.timestamp) < Date.parse(session.startedAt)) return false;
+
+    const previous = latestFix.current;
+    if (!previous || previous.sessionId !== sessionId || sample.timestamp >= previous.timestamp) {
+      latestFix.current = sample;
+      setLocation(sample);
+      setGps(`±${fmt(sample.accuracyM)} m`);
+    }
+    if (sessionId === "manual") return true;
+
+    const revision = ++uploadRevision.current;
+    try {
+      await api("/api/locations", locationResponse, { ...body(sample), signal });
+      if (isCurrent() && revision === uploadRevision.current) setGpsUploadError("");
+      return isCurrent();
+    } catch (problem) {
+      if (isCurrent() && revision === uploadRevision.current) {
+        setGpsUploadError(problem instanceof Error ? problem.message : "Could not send the GPS fix.");
+      }
+      return false;
+    }
+  }, [isGpsScope]);
+
+  const locate = useCallback(() => {
+    stopTracking();
+    uploadRevision.current++;
+    if (!gpsReady()) {
+      setGps("needs HTTPS or localhost");
+      return;
+    }
+    const controller = new AbortController();
+    tracking.current = controller;
+    const session = sessionRef.current?.stoppedAt ? null : sessionRef.current;
+    const id = session?.id ?? "manual";
+    setGps("locating…");
+    trackGps(navigator.geolocation, session, controller.signal,
+      (sample) => void postFix(sample, controller.signal),
+      (message) => { if (isGpsScope(id)) setGps(message); },
+    );
+  }, [isGpsScope, postFix, stopTracking]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  // Starting and restoring a scan use the same watcher lifecycle.
+  useEffect(() => {
+    if (activeId) locate();
+    return stopTracking;
+  }, [activeId, locate, stopTracking]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,17 +183,13 @@ export function Scanner() {
         setScan(state.session);
       } catch {
         // A stale or missing session just means starting fresh.
-        rememberScan(null);
+        if (!controller.signal.aborted) rememberScan(null);
       } finally {
         if (!controller.signal.aborted) setRestoring(false);
       }
     }
     void restore();
     return () => controller.abort();
-  }, []);
-
-  useEffect(() => () => {
-    if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
   }, []);
 
   // Session detail (device heartbeat, sensor stream, device photos) while a scan runs.
@@ -136,8 +208,7 @@ export function Scanner() {
           rememberScan(null);
           sessionRef.current = state.session;
           setScan(state.session);
-          if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
-          watch.current = null;
+          clearGps();
         }
       } catch (problem) {
         if (!controller.signal.aborted && !stopping.current && problem instanceof Error) setError(problem.message);
@@ -147,38 +218,7 @@ export function Scanner() {
     }
     void loop();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [scan?.id, scan?.stoppedAt]);
-
-  function stopTracking() {
-    if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
-    watch.current = null;
-  }
-
-  function showFix(sample: LocationSample) {
-    setLocation(sample);
-    setGps(`±${fmt(sample.accuracyM)} m`);
-  }
-
-  function postFix(sample: LocationSample) {
-    showFix(sample);
-    const current = sessionRef.current;
-    if (current && !current.stoppedAt) void api("/api/locations", locationResponse, body({ ...sample, sessionId: current.id })).catch(() => {});
-  }
-
-  /** Watches GPS for the active scan (or takes one fix when no scan runs). */
-  function locate() {
-    if (!gpsReady()) {
-      setGps("needs HTTPS or localhost");
-      return;
-    }
-    setGps("locating…");
-    const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 };
-    const success = (position: GeolocationPosition) => postFix(locationFrom(position, sessionRef.current?.id ?? "manual"));
-    const failure = (problem: GeolocationPositionError) => setGps(problem.code === 1 ? "permission denied" : "no fix");
-    stopTracking();
-    if (sessionRef.current && !sessionRef.current.stoppedAt) watch.current = navigator.geolocation.watchPosition(success, failure, options);
-    else navigator.geolocation.getCurrentPosition(success, failure, options);
-  }
+  }, [scan?.id, scan?.stoppedAt, clearGps]);
 
   function toggleSound(next: boolean) {
     soundRef.current = next;
@@ -201,11 +241,11 @@ export function Scanner() {
     try {
       const assigned = deviceId.trim() || null;
       const { session } = await api("/api/sessions", sessionResponse, body({ mode: "live", deviceId: assigned, cameraAllowed: !!assigned && cameraConsent }));
+      clearGps();
       setDetail(null);
       rememberScan(session.id);
       sessionRef.current = session;
       setScan(session);
-      locate();
       return session.id;
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not start the scan.");
@@ -225,7 +265,7 @@ export function Scanner() {
       rememberScan(null);
       sessionRef.current = result.session;
       setScan(result.session);
-      stopTracking();
+      clearGps();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not stop the scan.");
     } finally {
@@ -246,17 +286,18 @@ export function Scanner() {
       setLocalCheck(local);
       if (soundRef.current) beep(local.detected ? "barrier" : "clear");
       const id = activeId ?? await start();
-      if (!id) return;
+      if (!id || !isGpsScope(id)) return;
       const takenAt = new Date().toISOString();
       const fix = await freshFix(id);
-      if (fix) {
-        showFix(fix);
-        await api("/api/locations", locationResponse, body(fix)).catch(() => null);
-      }
+      if (!isGpsScope(id)) return;
+      const posted = fix ? await postFix(fix) : false;
+      if (!isGpsScope(id)) return;
       const uploaded = await uploadJpeg("", id, blob, takenAt);
-      setDetail(await api(`/api/sessions/${id}`, sessionDetail));
+      const state = await api(`/api/sessions/${id}`, sessionDetail);
+      if (!isGpsScope(id)) return;
+      setDetail(state);
       // Straight to the server check so a confirmed barrier becomes a report without another tap.
-      await check(uploaded.id, !!fix);
+      await check(uploaded.id, posted);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not upload the image.");
     } finally {
@@ -295,6 +336,7 @@ export function Scanner() {
   const linked = !!device && Date.now() - Date.parse(device.seenAt) < 20000;
   const sample = detail?.latest;
   const ranked = rankByCurrentPriority(reports);
+  const currentLocation = location?.sessionId === (activeId ?? "manual") ? location : null;
 
   return <main id="main" tabIndex={-1} className="shell page scan-page">
     <header className="page-head"><div><p className="eyebrow"><span /> Street scan</p><h1>Scan a barrier</h1><p>Take a photo. CivicScan checks it on the phone, beeps, and adds it to the map.</p></div></header>
@@ -310,13 +352,14 @@ export function Scanner() {
           </label>
           {activeId ? <button className="button secondary" type="button" disabled={busy || mediaBusy} onClick={stop}><Square size={17} /> Stop scan</button>
             : <button className="button secondary" type="button" disabled={restoring || busy} onClick={() => void start()}><Play size={17} /> {busy ? "Starting…" : "Start scan"}</button>}
-          {!activeId && <button className="button secondary" onClick={locate} type="button"><LocateFixed size={17} /> GPS</button>}
+          <button className="button secondary" onClick={locate} type="button" disabled={restoring || busy}><LocateFixed size={17} /> {activeId ? "Retry GPS" : "GPS"}</button>
         </div>
         <p className="status-line" role="status">
           <span className={`dot${activeId ? " on" : ""}`} aria-hidden="true" />{activeId ? "Scanning" : "Ready"}
           {gps && <> · GPS {gps}</>}
           {device && <> · {device.name} {linked ? "connected" : "offline"}</>}
         </p>
+        {gpsUploadError && <p className="error" role="alert">GPS upload failed: {gpsUploadError} Retry GPS to send a new fix.</p>}
         <label className="check"><input type="checkbox" checked={sound} onChange={(event) => toggleSound(event.target.checked)} /> <Volume2 size={17} aria-hidden="true" /> Beep on possible barrier</label>
         <p className="small">Photograph the surface only. Keep faces and plates out of frame. A gallery photo is placed at your current GPS position, not where it was taken.</p>
 
@@ -347,6 +390,6 @@ export function Scanner() {
           : !loading && <p className="empty">No reports yet.</p>}
       </section>
     </div>
-    <ManualReport sessionId={activeId} captureId={detail?.capture?.id ?? null} location={location && { latitude: location.latitude, longitude: location.longitude, accuracyM: location.accuracyM }} onSaved={() => reload()} />
+    <ManualReport sessionId={activeId} captureId={detail?.capture?.id ?? null} location={currentLocation && { latitude: currentLocation.latitude, longitude: currentLocation.longitude, accuracyM: currentLocation.accuracyM }} onSaved={() => reload()} />
   </main>;
 }

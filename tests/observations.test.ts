@@ -34,3 +34,11 @@ it("requires a baseline and respects motion and the candidate cooldown", () => {
   expect(detectCandidate({ ...spike, angularVelocityRadS: { x: 4, y: 0, z: 0 } }, history)).toBe(false);
   expect(detectCandidate({ ...spike, uptimeMs: 1500 }, [{ candidate: true, reading: spike }, ...history])).toBe(false);
 });
+
+it("preserves the photo and GPS times when a late fix is outside the matching window", () => {
+  const within = { ...location, timestamp: "2026-11-28T10:00:04.000Z" };
+  const late = { ...location, timestamp: "2026-11-28T10:00:04.001Z" };
+  const received = "2026-11-28T10:00:08.000Z";
+  expect(nearestLocation(batch.sessionId, timestamp, received, [within])?.sample.timestamp).toBe(within.timestamp);
+  expect(nearestLocation(batch.sessionId, timestamp, received, [late])).toBeNull();
+});
