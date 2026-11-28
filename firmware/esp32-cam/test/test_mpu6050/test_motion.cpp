@@ -95,9 +95,15 @@ void test_chip_id_is_mpu6050() {
 
 void test_sensor_accepts_configuration() {
   if (!identified) TEST_IGNORE_MESSAGE("skipped: sensor not identified");
+  // Reset first, because restarting the ESP32 does not power-cycle the sensor.
+  TEST_ASSERT_TRUE_MESSAGE(writeRegister(kRegPowerManagement1, 0x80), "reset failed");
+  delay(100);
+  TEST_ASSERT_TRUE_MESSAGE(writeRegister(0x68, 0x07), "signal path reset failed");
+  delay(100);
   // The sensor powers up asleep. Wake it and clock it from the X gyro.
   TEST_ASSERT_TRUE_MESSAGE(writeRegister(kRegPowerManagement1, 0x01), "wake failed");
   delay(100);
+  TEST_ASSERT_TRUE_MESSAGE(writeRegister(0x6C, 0x00), "could not leave standby");
   TEST_ASSERT_TRUE_MESSAGE(writeRegister(kRegConfig, 0x03), "filter setup failed");  // about 44 Hz
   TEST_ASSERT_TRUE_MESSAGE(writeRegister(kRegGyroConfig, 0x00), "gyro setup failed");
   TEST_ASSERT_TRUE_MESSAGE(writeRegister(kRegAccelConfig, 0x00), "accelerometer setup failed");
@@ -108,8 +114,24 @@ void test_sensor_accepts_configuration() {
   configured = true;
 }
 
+// Compares one 14-byte burst with the same registers read one at a time.
+void printRawData() {
+  uint8_t burst[14]{};
+  const bool burstOk = readRegisters(kRegData, burst, sizeof(burst));
+  Serial.printf("Raw burst (%s):", burstOk ? "ok" : "failed");
+  for (const uint8_t byte : burst) Serial.printf(" %02x", byte);
+  Serial.print("\nRaw single:    ");
+  for (uint8_t i = 0; i < sizeof(burst); ++i) {
+    uint8_t byte = 0;
+    if (readRegisters(kRegData + i, &byte, 1)) Serial.printf(" %02x", byte);
+    else Serial.print(" --");
+  }
+  Serial.println();
+}
+
 void test_resting_samples_are_plausible() {
   if (!configured) TEST_IGNORE_MESSAGE("skipped: sensor not configured");
+  printRawData();
   float meanAcceleration[3]{};
   float meanRate[3]{};
   Sample first{};

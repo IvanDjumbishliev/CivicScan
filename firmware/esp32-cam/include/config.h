@@ -10,6 +10,8 @@ namespace Config
 {
     constexpr int sda = 14;
     constexpr int scl = 15;
+    constexpr int trigPin = 13; // HC-SR04 TRIG
+    constexpr int echoPin = 2;  // HC-SR04 ECHO through a 1k/2k divider
     constexpr uint32_t sampleMs = 100;
     constexpr uint32_t flushMs = 1000;
     constexpr uint32_t sessionPollMs = 2000;

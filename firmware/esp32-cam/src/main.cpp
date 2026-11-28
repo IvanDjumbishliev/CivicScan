@@ -2,6 +2,9 @@
 #include "config.h"
 #include "distance.h"
 #include "motion.h"
+#include "mpu6050.h"
+#include "proximity_buzzer.h"
+#include "proximity_task.h"
 #include "session_manager.h"
 #include "telemetry_client.h"
 #include "wifi_manager.h"
@@ -11,12 +14,14 @@
 namespace {
 Camera camera;
 DistanceSensor distance;
-DisabledMotionSensor motion;
+ProximityTask proximity;
+Mpu6050 motion;
 WifiManager wifi;
 TelemetryClient client;
 SessionManager session;
 bool distanceReady, motionReady, cameraReady, registered;
 uint32_t lastSample, lastFlush, lastPoll, lastHeartbeat, sequence, lastCandidate;
+uint32_t lastReport, published;
 Reading readings[Config::bufferSize];
 size_t buffered;
 int baseline[8];
@@ -50,19 +55,32 @@ void flush() {
   const size_t count = std::min(buffered, Config::batchSize);
   const int status = client.send(session.id, readings, count);
   if (!ok(status)) return;
+  published += count;
+  if (millis() - lastReport >= 5000) {
+    lastReport = millis();
+    const Reading& last = readings[count - 1];
+    Serial.printf("Published %u readings; latest distance %d mm, motion %s\n", static_cast<unsigned>(published),
+                  last.distanceMm, last.motion.available ? "ok" : "unavailable");
+  }
   for (size_t i = count; i < buffered; ++i) readings[i - count] = std::move(readings[i]);
   buffered -= count;
 }
 }
 
 void setup() {
+  ProximityBuzzer::silenceAtBoot();
   Serial.begin(115200);
+  Serial.println("CivicScan firmware built " __DATE__ " " __TIME__);
   client.begin();
   cameraReady = camera.begin();
   distanceReady = distance.begin();
   motionReady = motion.begin();
   Serial.printf("Camera %s, distance %s, motion %s\n", cameraReady ? "ready" : "unavailable",
-                distanceReady ? "ready" : "unavailable", motionReady ? "ready" : "disabled");
+                distanceReady ? "ready" : "unavailable", motionReady ? "ready" : "unavailable");
+  if (!proximity.start(distance)) {
+    distanceReady = false;
+    Serial.println("Could not start the distance and buzzer task.");
+  }
   if (!client.configured()) Serial.println("Provision include/secrets.h to enable live ingestion.");
   wifi.begin();
 }
@@ -89,7 +107,7 @@ void loop() {
     reading.sequence = ++sequence;
     reading.uptimeMs = uptimeMs();
     reading.timestamp = wifi.utcTimestamp();
-    reading.distanceMm = distance.readMm();
+    reading.distanceMm = proximity.latestMm();
     reading.motion = motion.read();
     if (buffered == Config::bufferSize) {
       for (size_t i = 1; i < buffered; ++i) readings[i - 1] = std::move(readings[i]);

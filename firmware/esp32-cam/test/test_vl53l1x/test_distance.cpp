@@ -3,7 +3,7 @@
 // printing readings so a target can be moved by hand.
 //
 // Bus pins come from include/config.h. Sensor settings must match src/distance.cpp.
-// Point the sensor at a flat, matte surface roughly 100-600 mm away.
+// Point the sensor at a flat, matte surface roughly 100-1000 mm away.
 #include <Arduino.h>
 #include <VL53L1X.h>
 #include <Wire.h>
@@ -17,7 +17,7 @@ constexpr uint16_t kModelId = 0xEACC;
 constexpr int kSamples = 20;
 constexpr int kMinValidSamples = 15;
 constexpr int kMinDistanceMm = 30;
-constexpr int kMaxDistanceMm = 1300;  // short distance mode limit
+constexpr int kMaxDistanceMm = 4000;  // long distance mode limit in good conditions
 constexpr uint32_t kSampleTimeoutMs = 500;
 
 VL53L1X sensor;
@@ -100,8 +100,8 @@ void test_model_id_is_vl53l1x() {
 void test_driver_starts_ranging() {
   if (!identified) TEST_IGNORE_MESSAGE("skipped: sensor not identified");
   TEST_ASSERT_TRUE_MESSAGE(sensor.init(), "init failed");
-  TEST_ASSERT_TRUE_MESSAGE(sensor.setDistanceMode(VL53L1X::Short), "could not set short mode");
-  TEST_ASSERT_TRUE_MESSAGE(sensor.setMeasurementTimingBudget(33000), "could not set timing budget");
+  TEST_ASSERT_TRUE_MESSAGE(sensor.setDistanceMode(VL53L1X::Long), "could not set long mode");
+  TEST_ASSERT_TRUE_MESSAGE(sensor.setMeasurementTimingBudget(50000), "could not set timing budget");
   sensor.startContinuous(Config::sampleMs);
   ranging = true;
 }
@@ -130,7 +130,7 @@ void test_samples_are_valid_and_in_range() {
                   totalMm / valid);
   }
   TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(kMinValidSamples, valid,
-                                           "too few valid samples: aim at a matte surface 100-600 mm away");
+                                           "too few valid samples: aim at a matte surface 100-1000 mm away");
 }
 }  // namespace
 
@@ -152,10 +152,18 @@ void setup() {
   if (ranging) Serial.println("Live readings: move a target to check that the distance follows it.");
 }
 
+// signal: light returned from the target. ambient: surrounding infrared light.
+// The uptime restarts near zero if the board resets.
 void loop() {
+  static int count = 0;
   if (ranging && waitForData()) {
     const int mm = sensor.read(false);
-    Serial.printf("%4d mm (%s)\n", mm, VL53L1X::rangeStatusToString(sensor.ranging_data.range_status));
+    const auto& data = sensor.ranging_data;
+    Serial.printf("[%6lu s] %4d mm (%s), signal %.2f, ambient %.2f MCPS\n", millis() / 1000, mm,
+                  VL53L1X::rangeStatusToString(data.range_status), data.peak_signal_count_rate_MCPS,
+                  data.ambient_count_rate_MCPS);
+  } else if (ranging) {
+    reportTimeout(++count);  // never go quiet when measurements stop
   }
   delay(300);
 }
