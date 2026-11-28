@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Assumptions } from "@/lib/contracts";
-import { defaultPriorityConfig, demoAssumptions, emptyAssumptions, estimateImpact, explainPriority, highPriorityThreshold, type PriorityConfig } from "@/lib/impact";
+import type { Assumptions, InfrastructureReport } from "@/lib/contracts";
+import { currentPriority, defaultPriorityConfig, demoAssumptions, emptyAssumptions, estimateImpact, explainPriority, highPriorityThreshold, rankByCurrentPriority, type PriorityConfig } from "@/lib/impact";
 
 const priority = (assumptions: Partial<Assumptions>, level: Parameters<typeof estimateImpact>[1], config?: PriorityConfig) =>
   estimateImpact({ ...emptyAssumptions, ...assumptions }, level, config).priority;
@@ -139,5 +139,34 @@ describe("invalid priority configuration", () => {
   ])("throws a RangeError for %s", (_name, config) => {
     expect(() => explainPriority(demoAssumptions, "moderate", config)).toThrow(RangeError);
     expect(() => estimateImpact(demoAssumptions, "moderate", config)).toThrow(RangeError);
+  });
+});
+
+describe("current priority for stored reports", () => {
+  const level = (value: InfrastructureReport["severity"]["level"]) => ({ level: value, confidence: 0.6, explanation: "Synthetic." });
+  const stored = (assumptions: Assumptions, severity: InfrastructureReport["severity"]["level"], priority: number) =>
+    ({ id: `${severity}-${priority}`, assumptions, severity: level(severity), impact: { ...estimateImpact(assumptions, severity), priority } });
+
+  it("recomputes priority from assumptions and severity, ignoring a stale stored score", () => {
+    const value = stored(demoAssumptions, "high", 1);
+    expect(currentPriority(value)).toBe(explainPriority(demoAssumptions, "high").priority);
+    expect(currentPriority(value)).not.toBe(1);
+  });
+
+  it("ranks by current priority, highest first, without changing the reports", () => {
+    const quietHazard = stored({ ...demoAssumptions, accessibility: 1 }, "critical", 10);
+    const busyDefect = stored({ ...demoAssumptions, accessibility: 0 }, "low", 99);
+    const middle = stored(demoAssumptions, "moderate", 50);
+    const input = [busyDefect, middle, quietHazard];
+    const ranked = rankByCurrentPriority(input);
+    expect(ranked.map(({ id }) => id)).toEqual([quietHazard.id, middle.id, busyDefect.id]);
+    expect(input.map(({ id }) => id)).toEqual([busyDefect.id, middle.id, quietHazard.id]);
+    expect(busyDefect.impact.priority).toBe(99);
+  });
+
+  it("keeps the original order for equal current priority", () => {
+    const first = stored(demoAssumptions, "moderate", 1);
+    const second = stored(demoAssumptions, "moderate", 2);
+    expect(rankByCurrentPriority([second, first])).toEqual([second, first]);
   });
 });

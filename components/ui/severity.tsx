@@ -1,4 +1,5 @@
 import type { InfrastructureReport } from "@/lib/contracts";
+import { currentPriority } from "@/lib/impact";
 import { categoryLabel, severityColor } from "./labels";
 
 type Level = InfrastructureReport["severity"]["level"];
@@ -18,9 +19,9 @@ export const statusLabel: Record<Status, string> = { pending: "Pending review", 
 
 export const priorityText = (priority: number) => `Priority ${priority} out of 100`;
 
-/** Full spoken description of a report, used by map markers. */
-export function barrierLabel(report: Pick<InfrastructureReport, "title" | "category" | "status" | "severity" | "impact">) {
-  return `${report.title}. ${severityLabel[report.severity.level]} severity, ${categoryLabel[report.category]}, ${priorityText(report.impact.priority)}, ${statusLabel[report.status]}.`;
+/** Full spoken description of a report, used by map markers. Priority uses the current formula. */
+export function barrierLabel(report: Pick<InfrastructureReport, "title" | "category" | "status" | "severity" | "assumptions">) {
+  return `${report.title}. ${severityLabel[report.severity.level]} severity, ${categoryLabel[report.category]}, ${priorityText(currentPriority(report))}, ${statusLabel[report.status]}.`;
 }
 
 /** SVG markup for Leaflet div icons, which take an HTML string. */

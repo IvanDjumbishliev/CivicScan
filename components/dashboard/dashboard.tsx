@@ -10,7 +10,7 @@ import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
 import { useReports } from "@/components/ui/use-reports";
 import { SeverityIcon, SeverityLegend, priorityText, severityLabel, statusLabel } from "@/components/ui/severity";
-import { defaultPriorityConfig, highPriorityThreshold, summarizeReports } from "@/lib/impact";
+import { currentPriority, defaultPriorityConfig, highPriorityThreshold, rankByCurrentPriority, summarizeReports } from "@/lib/impact";
 
 export function Dashboard() {
   const [mode, setMode] = useState<Mode>("demo");
@@ -18,7 +18,7 @@ export function Dashboard() {
   const [categoryFilter, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
   const { reports, loading, error } = useReports(mode);
-  const filtered = useMemo(() => reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity)).sort((a, b) => b.impact.priority - a.impact.priority), [reports, categoryFilter, severity]);
+  const filtered = useMemo(() => rankByCurrentPriority(reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity))), [reports, categoryFilter, severity]);
   const focused = filtered.find((r) => r.id === selected) ?? filtered[0];
   const summary = useMemo(() => summarizeReports(reports), [reports]);
   return <main id="main" tabIndex={-1} className="shell page">
@@ -39,7 +39,7 @@ export function Dashboard() {
         <div className="filter-row"><label>Category<select value={categoryFilter} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{category.options.map((value) => <option value={value} key={value}>{categoryLabel[value]}</option>)}</select></label>
           <label>Severity<select value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">All severity levels</option>{level.options.map((value) => <option key={value} value={value}>{severityLabel[value]}</option>)}</select></label></div>
         <p className="result-count" role="status">{loading ? "" : `Showing ${filtered.length} of ${reports.length} barriers, highest priority first`}</p>
-        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" aria-pressed={focused?.id === r.id} aria-controls="selected-barrier" onClick={() => setSelected(r.id)}><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} severity · {categoryLabel[r.category]} · {statusLabel[r.status]}</small></span><b title={priorityText(r.impact.priority)}><span className="sr-only">Priority </span>{r.impact.priority}<span className="sr-only"> out of 100</span></b></button></li>)}</ul> : <p className="empty">No barriers match these filters. Choose &ldquo;All categories&rdquo; or &ldquo;All severity levels&rdquo; to widen the list.</p>}
+        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" aria-pressed={focused?.id === r.id} aria-controls="selected-barrier" onClick={() => setSelected(r.id)}><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} severity · {categoryLabel[r.category]} · {statusLabel[r.status]}</small></span><b title={priorityText(currentPriority(r))}><span className="sr-only">Priority </span>{currentPriority(r)}<span className="sr-only"> out of 100</span></b></button></li>)}</ul> : <p className="empty">No barriers match these filters. Choose &ldquo;All categories&rdquo; or &ldquo;All severity levels&rdquo; to widen the list.</p>}
       </section>
     </div>
     {focused && <section id="selected-barrier" className="panel section" aria-label="Selected barrier details"><ReportDetails report={focused} /><Link className="button secondary" href={`/reports?mode=${mode}&id=${focused.id}`}>Review report</Link></section>}

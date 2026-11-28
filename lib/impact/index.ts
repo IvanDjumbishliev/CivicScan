@@ -1,7 +1,9 @@
-import type { Assumptions, ImpactEstimate, SeverityAssessment } from "@/lib/contracts";
-import { highPriorityThreshold } from "./summary";
+import type { Assumptions, ImpactEstimate, InfrastructureReport, SeverityAssessment } from "@/lib/contracts";
 
-export { highPriorityThreshold, isOpen, summarizeReports, type ReportSummary } from "./summary";
+export { isOpen, summarizeReports, type ReportSummary } from "./summary";
+
+/** Priority score (0–100) at or above which an open report counts as high priority. */
+export const highPriorityThreshold = 70;
 
 export const emptyAssumptions: Assumptions = { peoplePerDay: 0, delaySeconds: 0, daysPerYear: 365, accessibility: 0, confidence: 0 };
 export const demoAssumptions: Assumptions = { peoplePerDay: 200, delaySeconds: 30, daysPerYear: 365, accessibility: 0.6, confidence: 0.5 };
@@ -81,4 +83,22 @@ export function explainPriority(assumptions: Assumptions, severity: SeverityAsse
 
 export function estimateImpact(assumptions: Assumptions, severity: SeverityAssessment["level"], config: PriorityConfig = defaultPriorityConfig): ImpactEstimate {
   return { assumptions, daily: units(dailyMinutes(assumptions)), annual: units(annualMinutes(assumptions)), priority: explainPriority(assumptions, severity, config).priority };
+}
+
+/** The report fields the priority formula reads. */
+export type PriorityInputs = Pick<InfrastructureReport, "assumptions" | "severity">;
+
+/**
+ * Priority under the current formula. Stored `impact.priority` values keep whatever formula was
+ * current when the report was last saved, so every screen ranks, counts and displays this value
+ * instead. Stored report fields are never changed.
+ */
+export function currentPriority(report: PriorityInputs) {
+  return explainPriority(report.assumptions, report.severity.level).priority;
+}
+
+/** Returns a copy sorted by current priority, highest first. Ties keep their original order. */
+export function rankByCurrentPriority<T extends PriorityInputs>(reports: readonly T[]): T[] {
+  return reports.map((report) => ({ report, priority: currentPriority(report) }))
+    .sort((a, b) => b.priority - a.priority).map(({ report }) => report);
 }

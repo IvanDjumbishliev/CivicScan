@@ -15,7 +15,7 @@ export function ReportDetails({ report }: { report: InfrastructureReport }) {
     <p>{report.description}</p>
     <dl className="details-grid">
       <div><dt>Category</dt><dd>{categoryLabel[report.category]}</dd></div>
-      <div><dt>Priority</dt><dd><span aria-hidden="true">{report.impact.priority} / 100</span><span className="sr-only">{priorityText(report.impact.priority)}</span></dd></div>
+      <div><dt>Priority</dt><dd><span aria-hidden="true">{breakdown.priority} / 100</span><span className="sr-only">{priorityText(breakdown.priority)}</span></dd></div>
       <div><dt>Reported</dt><dd><time dateTime={report.createdAt}>{report.createdAt.replace("T", " ").slice(0, 16)} UTC</time></dd></div>
       <div><dt>Severity confidence</dt><dd>{fmt(report.severity.confidence * 100)}%</dd></div>
     </dl>

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // shared vitest.config.ts.
 Object.assign(globalThis, { React });
 import { level, status, type InfrastructureReport } from "@/lib/contracts";
-import { demoAssumptions, estimateImpact } from "@/lib/impact";
+import { currentPriority, demoAssumptions, estimateImpact } from "@/lib/impact";
 import Home from "@/app/page";
 import RootLayout from "@/app/layout";
 import { Schematic } from "@/components/map/schematic";
@@ -90,6 +90,19 @@ describe("priority explanation", () => {
     const value = report();
     const html = render(ReportDetails, { report: { ...value, impact: { ...value.impact, priority: value.impact.priority + 5 } } });
     expect(html).toContain(`This saved score (${value.impact.priority + 5}) was calculated with an earlier formula. The current formula gives ${value.impact.priority}.`);
+  });
+
+  it("shows and announces the current priority everywhere when the stored score is stale", () => {
+    const value = report();
+    const stale = { ...value, impact: { ...value.impact, priority: value.impact.priority - 7 } };
+    const current = currentPriority(stale);
+    expect(current).toBe(value.impact.priority);
+    const html = render(ReportDetails, { report: stale });
+    expect(html).toContain(`<span aria-hidden="true">${current} / 100</span><span class="sr-only">${priorityText(current)}</span>`);
+    expect(html).toContain(`<b>${current} / 100</b>`);
+    expect(barrierLabel(stale)).toContain(priorityText(current));
+    expect(barrierLabel(stale)).not.toContain(priorityText(stale.impact.priority));
+    expect(render(Schematic, { reports: [stale], onSelect: () => {} })).toContain(`aria-label="${barrierLabel(stale)}"`);
   });
 
   it("lists the safety minimum when it raises a critical barrier", () => {
