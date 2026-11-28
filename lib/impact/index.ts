@@ -1,28 +1,84 @@
 import type { Assumptions, ImpactEstimate, SeverityAssessment } from "@/lib/contracts";
+import { highPriorityThreshold } from "./summary";
 
 export { highPriorityThreshold, isOpen, summarizeReports, type ReportSummary } from "./summary";
 
 export const emptyAssumptions: Assumptions = { peoplePerDay: 0, delaySeconds: 0, daysPerYear: 365, accessibility: 0, confidence: 0 };
 export const demoAssumptions: Assumptions = { peoplePerDay: 200, delaySeconds: 30, daysPerYear: 365, accessibility: 0.6, confidence: 0.5 };
-const severityValues = { low: 0.25, moderate: 0.5, high: 0.75, critical: 1 };
+export const severityValues: Record<SeverityAssessment["level"], number> = { low: 0.25, moderate: 0.5, high: 0.75, critical: 1 };
+
+export type PriorityConfig = {
+  /** Weight of the accessibility impact assumption (0–1). */
+  accessibility: number;
+  /** Weight of the physical severity level. */
+  severity: number;
+  /** Weight of disruption: annual person-minutes, saturating at annualMinutesAtMaximum. */
+  time: number;
+  annualMinutesAtMaximum: number;
+  /** Optional minimum score for critical barriers with substantial accessibility impact. Omitted means no minimum. */
+  safetyFloor?: { score: number; minimumAccessibility: number };
+};
+
+/**
+ * Team-chosen weights, not a validated model. Accessibility for people navigating without sight
+ * leads, physical severity follows, and disruption (time lost) is secondary. Confidence values are
+ * reported separately and never change the score.
+ */
+export const defaultPriorityConfig: PriorityConfig = {
+  accessibility: 0.45, severity: 0.40, time: 0.15, annualMinutesAtMaximum: 73000,
+  safetyFloor: { score: highPriorityThreshold, minimumAccessibility: 0.5 },
+};
+
+type Part = { input: number; weight: number; exactPoints: number; points: number };
+export type PriorityExplanation = {
+  accessibility: Part;
+  severity: Part;
+  disruption: Part;
+  /** Points added by the safety minimum; 0 when it did not raise the score. */
+  safetyFloorPoints: number;
+  /** accessibility.points + severity.points + disruption.points + safetyFloorPoints. */
+  priority: number;
+};
 
 function units(personMinutes: number) {
   return { personMinutes, personHours: personMinutes / 60, personDays: personMinutes / 1440, personYears: personMinutes / 525600 };
 }
 
-export function estimateImpact(
-  assumptions: Assumptions,
-  severity: SeverityAssessment["level"],
-  config = { severity: 0.45, time: 0.35, accessibility: 0.20, annualMinutesAtMaximum: 73000 },
-): ImpactEstimate {
-  const daily = assumptions.peoplePerDay * assumptions.delaySeconds / 60;
-  const annual = daily * assumptions.daysPerYear;
-  const totalWeight = config.severity + config.time + config.accessibility;
-  if (totalWeight <= 0 || config.annualMinutesAtMaximum <= 0 || Object.values(config).some((value) => !Number.isFinite(value) || value < 0)) {
+const dailyMinutes = (assumptions: Assumptions) => assumptions.peoplePerDay * assumptions.delaySeconds / 60;
+const annualMinutes = (assumptions: Assumptions) => dailyMinutes(assumptions) * assumptions.daysPerYear;
+
+function validate(config: PriorityConfig) {
+  const weights = [config.accessibility, config.severity, config.time];
+  const numbers = [...weights, config.annualMinutesAtMaximum, ...(config.safetyFloor ? [config.safetyFloor.score, config.safetyFloor.minimumAccessibility] : [])];
+  if (numbers.some((value) => !Number.isFinite(value) || value < 0) || weights.reduce((a, b) => a + b, 0) <= 0 || config.annualMinutesAtMaximum <= 0
+    || (config.safetyFloor && (config.safetyFloor.score > 100 || config.safetyFloor.minimumAccessibility > 1))) {
     throw new RangeError("Priority weights and annual time normalization must be valid");
   }
-  const weighted = severityValues[severity] * config.severity
-    + Math.min(1, annual / config.annualMinutesAtMaximum) * config.time
-    + assumptions.accessibility * config.accessibility;
-  return { assumptions, daily: units(daily), annual: units(annual), priority: Math.min(100, Math.round(weighted / totalWeight * 100)) };
+}
+
+/**
+ * Breaks a priority score into whole-point contributions. Exact contributions are rounded with the
+ * largest-remainder method so the displayed parts always add up to the final score.
+ */
+export function explainPriority(assumptions: Assumptions, severity: SeverityAssessment["level"], config: PriorityConfig = defaultPriorityConfig): PriorityExplanation {
+  validate(config);
+  const total = config.accessibility + config.severity + config.time;
+  const inputs = { accessibility: assumptions.accessibility, severity: severityValues[severity], disruption: Math.min(1, annualMinutes(assumptions) / config.annualMinutesAtMaximum) };
+  const weights = { accessibility: config.accessibility / total, severity: config.severity / total, disruption: config.time / total };
+  const keys = ["accessibility", "severity", "disruption"] as const;
+  const exact = keys.map((key) => weights[key] * inputs[key] * 100);
+  const base = Math.min(100, Math.round(exact.reduce((a, b) => a + b, 0)));
+  const points = exact.map(Math.floor);
+  const order = keys.map((_, i) => i).sort((a, b) => (exact[b] - points[b]) - (exact[a] - points[a]) || a - b);
+  for (let i = 0, missing = base - points.reduce((a, b) => a + b, 0); i < missing; i++) points[order[i]]++;
+
+  const floor = config.safetyFloor;
+  const floorApplies = !!floor && severity === "critical" && assumptions.accessibility >= floor.minimumAccessibility;
+  const safetyFloorPoints = floorApplies ? Math.max(0, Math.round(floor.score) - base) : 0;
+  const part = (i: number): Part => ({ input: inputs[keys[i]], weight: weights[keys[i]], exactPoints: exact[i], points: points[i] });
+  return { accessibility: part(0), severity: part(1), disruption: part(2), safetyFloorPoints, priority: base + safetyFloorPoints };
+}
+
+export function estimateImpact(assumptions: Assumptions, severity: SeverityAssessment["level"], config: PriorityConfig = defaultPriorityConfig): ImpactEstimate {
+  return { assumptions, daily: units(dailyMinutes(assumptions)), annual: units(annualMinutes(assumptions)), priority: explainPriority(assumptions, severity, config).priority };
 }

@@ -5,12 +5,12 @@ import Link from "next/link";
 import { AlertTriangle, Clock3, MapPin, ListFilter, ScanLine } from "lucide-react";
 import { category, level, type Mode } from "@/lib/contracts";
 import { ReportMap } from "@/components/map/report-map";
-import { categoryLabel, fmt } from "@/components/ui/labels";
+import { categoryLabel, fmt, percent } from "@/components/ui/labels";
 import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
 import { useReports } from "@/components/ui/use-reports";
 import { SeverityIcon, SeverityLegend, priorityText, severityLabel, statusLabel } from "@/components/ui/severity";
-import { highPriorityThreshold, summarizeReports } from "@/lib/impact";
+import { defaultPriorityConfig, highPriorityThreshold, summarizeReports } from "@/lib/impact";
 
 export function Dashboard() {
   const [mode, setMode] = useState<Mode>("demo");
@@ -35,7 +35,7 @@ export function Dashboard() {
         <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} describedBy="map-help" />
         <SeverityLegend />
       </section>
-      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Ranked by physical severity, estimated delay and accessibility impact</p></div></div>
+      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Ranked by accessibility impact ({percent(defaultPriorityConfig.accessibility)}), physical severity ({percent(defaultPriorityConfig.severity)}) and disruption ({percent(defaultPriorityConfig.time)})</p></div></div>
         <div className="filter-row"><label>Category<select value={categoryFilter} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{category.options.map((value) => <option value={value} key={value}>{categoryLabel[value]}</option>)}</select></label>
           <label>Severity<select value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">All severity levels</option>{level.options.map((value) => <option key={value} value={value}>{severityLabel[value]}</option>)}</select></label></div>
         <p className="result-count" role="status">{loading ? "" : `Showing ${filtered.length} of ${reports.length} barriers, highest priority first`}</p>

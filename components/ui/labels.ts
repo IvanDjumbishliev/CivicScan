@@ -7,3 +7,5 @@ export const sourceLabel: Record<InfrastructureReport["source"], string> = {
 };
 export const severityColor = { low: "#58d6b3", moderate: "#eac05f", high: "#ff9b63", critical: "#fb718b" };
 export const fmt = (value: number, digits = 1) => new Intl.NumberFormat("en", { maximumFractionDigits: digits }).format(value);
+/** Formats a 0–1 weight as a whole percentage. */
+export const percent = (weight: number) => `${Math.round(weight * 100)}%`;

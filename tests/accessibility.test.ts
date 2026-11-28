@@ -14,6 +14,7 @@ import RootLayout from "@/app/layout";
 import { Schematic } from "@/components/map/schematic";
 import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
+import { AssumptionsFields } from "@/components/ui/assumptions-fields";
 import { SeverityBadge, SeverityLegend, barrierLabel, priorityText, severityShapeSvg, statusLabel } from "@/components/ui/severity";
 
 function render<P extends object>(component: React.FunctionComponent<P>, props: P) {
@@ -69,6 +70,42 @@ describe("status and priority have readable text", () => {
     expect(html).toContain("Moderate severity");
     expect(html).toContain("Status: Pending review");
     expect(html).toContain(`<span class="sr-only">Priority ${value.impact.priority} out of 100</span>`);
+  });
+});
+
+describe("priority explanation", () => {
+  it("shows a breakdown whose parts add up to the saved score, with confidence kept separate", () => {
+    const value = report();
+    const html = render(ReportDetails, { report: value });
+    const points = [...html.matchAll(/<b>(\d+) pts<\/b>/g)].map((match) => Number(match[1]));
+    expect(points).toHaveLength(3);
+    expect(points.reduce((a, b) => a + b, 0)).toBe(value.impact.priority);
+    expect(html).toContain(`<b>${value.impact.priority} / 100</b>`);
+    expect(html).toContain("Confidence is reported separately and does not change priority");
+    expect(html).toContain("team assumption, not a validated model");
+    expect(html).not.toContain("earlier formula");
+  });
+
+  it("flags a saved score from an earlier formula until the report is saved", () => {
+    const value = report();
+    const html = render(ReportDetails, { report: { ...value, impact: { ...value.impact, priority: value.impact.priority + 5 } } });
+    expect(html).toContain(`This saved score (${value.impact.priority + 5}) was calculated with an earlier formula. The current formula gives ${value.impact.priority}.`);
+  });
+
+  it("lists the safety minimum when it raises a critical barrier", () => {
+    const assumptions = { ...demoAssumptions, peoplePerDay: 0, accessibility: 0.5 };
+    const html = render(ReportDetails, { report: report({ severity: { level: "critical", confidence: 0.6, explanation: "Synthetic." }, assumptions, impact: estimateImpact(assumptions, "critical") }) });
+    expect(html).toContain("Safety minimum");
+    expect(html).toContain("<b>70 / 100</b>");
+  });
+
+  it("links the accessibility input to the labelled illustrative guide", () => {
+    const html = render(AssumptionsFields, { values: demoAssumptions });
+    const input = html.match(/<input[^>]*name="accessibility"[^>]*>/)?.[0] ?? "";
+    const id = input.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(id).toBeTruthy();
+    expect(html).toContain(`id="${id}" class="rubric"`);
+    expect(html).toContain("an illustrative team assumption, not a validated scale");
   });
 });
 
