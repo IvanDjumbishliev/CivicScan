@@ -20,7 +20,7 @@ afterEach(() => {
 
 it("is off unless a model is configured and normalizes the URL", () => {
   expect(ollamaConfig({})).toBeNull();
-  expect(ollamaConfig({ CIVICSCAN_OLLAMA_MODEL: "gemma3:4b", CIVICSCAN_OLLAMA_URL: "http://host:11434/" })).toEqual({ url: "http://host:11434", model: "gemma3:4b", timeoutMs: 60000 });
+  expect(ollamaConfig({ CIVICSCAN_OLLAMA_MODEL: "gemma3:4b", CIVICSCAN_OLLAMA_URL: "http://host:11434/" })).toEqual({ url: "http://host:11434", model: "gemma3:4b", timeoutMs: 120000 });
 });
 
 it("sends the image with a JSON schema and returns a labelled, capped contract result", async () => {

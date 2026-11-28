@@ -16,7 +16,7 @@ export function ollamaConfig(env: Record<string, string | undefined> = process.e
   return {
     url: (env.CIVICSCAN_OLLAMA_URL?.trim() || "http://127.0.0.1:11434").replace(/\/+$/, ""),
     model,
-    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 60000,
+    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 120000,
   };
 }
 
@@ -31,14 +31,16 @@ const modelAnswer = z.object({
 
 const answerSchema = {
   type: "object",
+  // Property order is generation order: the model describes what it sees before it decides, which
+  // keeps small models from answering detected=false while describing a hole.
   properties: {
-    detected: { type: "boolean" },
-    category: { type: "string", enum: category.options },
-    confidence: { type: "number", minimum: 0, maximum: 1 },
-    severity: { type: "string", enum: ["low", "moderate", "high"] },
     explanation: { type: "string" },
+    category: { type: "string", enum: category.options },
+    severity: { type: "string", enum: ["low", "moderate", "high"] },
+    confidence: { type: "number", minimum: 0, maximum: 1 },
+    detected: { type: "boolean" },
   },
-  required: ["detected", "category", "confidence", "severity", "explanation"],
+  required: ["explanation", "category", "severity", "confidence", "detected"],
 } as const;
 
 const system = [
@@ -47,7 +49,7 @@ const system = [
   `Return JSON only. category is one of: ${category.options.join(", ")}.`,
   "pothole = hole or depression; uneven-road = raised/sunken slabs or ruts; damaged-sidewalk = cracked or broken paving or missing tiles;",
   "accessibility-obstacle = something blocking the walking line or at head height; other = any other defect.",
-  "Set detected=false when the surface looks intact or the image is too dark, blurry or unclear. Do not guess.",
+  "First write the explanation, then decide. detected must be true whenever your explanation describes a hole, crack, broken or uneven surface or an obstacle, and false when the surface looks intact or the image is too dark, blurry or unclear. Do not guess.",
   "confidence is 0 to 1. severity is low, moderate or high. explanation is one or two plain sentences describing what is visible.",
   "Do not estimate dimensions, identify people or vehicles, or infer traffic.",
 ].join(" ");
