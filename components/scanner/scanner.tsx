@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Activity, Camera, Cpu, LocateFixed, Play, Radio, ScanLine, Square } from "lucide-react";
-import { analyzeResponse, locationResponse, sessionDetail, sessionResponse, type LocationSample, type Mode, type ScanSession, type SessionDetail } from "@/lib/contracts";
+import { Activity, Camera, Cpu, LocateFixed, Play, Radio, ScanLine, Square, Volume2 } from "lucide-react";
+import { analyzeResponse, locationResponse, type AnalysisResult, sessionDetail, sessionResponse, type LocationSample, type Mode, type ScanSession, type SessionDetail } from "@/lib/contracts";
 import { api, body, uploadJpeg } from "@/lib/contracts/client";
 import { demoClient, randomDemoId } from "@/lib/sensors/demo-client";
 import { syntheticLocation } from "@/lib/sensors/simulator";
 import { ModeSelect } from "@/components/ui/mode-select";
 import { fmt } from "@/components/ui/labels";
+import { analyzePixels, heuristicLabel } from "@/lib/analysis/heuristic";
 import { ManualReport } from "./manual-report";
+import { beep, unlockBeeper } from "./beeper";
 
 const activeScanKey = "civicscan.activeScan";
 
@@ -38,7 +40,11 @@ async function jpeg(file: File) {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Image processing is unavailable.");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("JPEG conversion failed.")), "image/jpeg", 0.78));
+    // Same heuristic the server runs, on the local canvas, for an instant cue before upload.
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const local = analyzePixels({ data: pixels.data, width: pixels.width, height: pixels.height, channels: 4 });
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((result) => result ? resolve(result) : reject(new Error("JPEG conversion failed.")), "image/jpeg", 0.78));
+    return { blob, local };
   } finally {
     image.close();
   }
@@ -57,6 +63,10 @@ export function Scanner() {
   const [error, setError] = useState("");
   const [analysisMessage, setAnalysisMessage] = useState("");
   const [analysisReport, setAnalysisReport] = useState("");
+  const [localCheck, setLocalCheck] = useState<AnalysisResult | null>(null);
+  const [sound, setSound] = useState(true);
+  const soundRef = useRef(true);
+  const lastCue = useRef("");
   const [location, setLocation] = useState<LocationSample | null>(null);
   const [gps, setGps] = useState("Location permission has not been requested.");
   const client = useRef<ReturnType<typeof demoClient> | null>(null);
@@ -114,6 +124,11 @@ export function Scanner() {
           if (result.analysis && !controller.signal.aborted && !stopping.current) {
             setAnalysisMessage(result.analysis.analysis.explanation);
             setAnalysisReport(result.analysis.report?.id ?? "");
+            const reportId = result.analysis.report?.id;
+            if (reportId && reportId !== lastCue.current) {
+              lastCue.current = reportId;
+              if (soundRef.current) beep("barrier");
+            }
           }
           state = await api(`/api/sessions/${id}`, sessionDetail, { signal: controller.signal });
         }
@@ -160,11 +175,20 @@ export function Scanner() {
     else navigator.geolocation.getCurrentPosition(success, failure, options);
   }
 
+  function toggleSound(next: boolean) {
+    soundRef.current = next;
+    setSound(next);
+    if (next) unlockBeeper();
+  }
+
   async function start() {
+    if (soundRef.current) unlockBeeper();
     setBusy(true);
     setError("");
     setAnalysisMessage("");
     setAnalysisReport("");
+    setLocalCheck(null);
+    lastCue.current = "";
     try {
       let assigned = deviceId.trim() || null;
       client.current = null;
@@ -220,6 +244,7 @@ export function Scanner() {
     setError("");
     setAnalysisMessage("");
     setAnalysisReport("");
+    setLocalCheck(null);
     sessionRef.current = null;
   }
 
@@ -231,8 +256,12 @@ export function Scanner() {
     setError("");
     setAnalysisMessage("");
     setAnalysisReport("");
+    setLocalCheck(null);
     try {
-      await uploadJpeg("", activeId, await jpeg(file), null);
+      const { blob, local } = await jpeg(file);
+      setLocalCheck(local);
+      if (soundRef.current) beep(local.detected ? "barrier" : "clear");
+      await uploadJpeg("", activeId, blob, null);
       setDetail(await api(`/api/sessions/${activeId}`, sessionDetail));
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not upload the image.");
@@ -278,6 +307,7 @@ export function Scanner() {
             : <button className="button primary" type="button" disabled={restoring || busy} onClick={start}><Play size={18} /> {restoring ? "Restoring scan…" : busy ? "Starting…" : "Start scan"}</button>}
           {mode === "live" && <button className="button secondary" onClick={locate} type="button"><LocateFixed size={18} /> {activeId ? "Enable GPS tracking" : "Get GPS fix"}</button>}
         </div>
+        <label className="check"><input type="checkbox" checked={sound} onChange={(event) => toggleSound(event.target.checked)} /> <Volume2 size={17} aria-hidden="true" /> Beep and vibrate when a possible barrier is found</label>
         <p role="status" className="inline"><Radio size={17} /> {activeId ? "Scan active" : scan ? "Scan ended" : "Ready to scan"}</p>
         {scan && <p className="small break">Session {scan.id}</p>}
         <dl className="details-grid">
@@ -304,7 +334,8 @@ export function Scanner() {
         {mode === "live" && !!activeId && <label className="file-label">Photograph infrastructure only. Keep faces and license plates out of the frame.
           <input type="file" accept="image/*" capture="environment" onChange={capture} disabled={mediaBusy} />
         </label>}
-        {mode === "live" && detail?.capture && <div><p className="small">Sending this image for analysis shares it with the configured AI provider.</p><button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Send for analysis</button></div>}
+        {mode === "live" && detail?.capture && <div><p className="small">The CivicScan server re-runs the same local pixel check and, if it finds a possible barrier, adds a pending report to the map. No image is sent to an AI service.</p><button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Check image &amp; report</button></div>}
+        {localCheck && <p role="status" className="small"><strong>{heuristicLabel} on this phone: {localCheck.detected ? "possible barrier" : "no clear defect"}.</strong> {localCheck.explanation}</p>}
         {analysisMessage && <p role="status">{analysisMessage} {analysisReport && <Link href={`/reports?mode=${mode}&id=${analysisReport}`}>Review report</Link>}</p>}
       </section>
     </div>
