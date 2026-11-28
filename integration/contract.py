@@ -60,9 +60,31 @@ def envelope(kind, session, **fields):
     return {"schema_version": VERSION, "kind": kind, "session": session, **fields}
 
 
+PRIVATE_KEYS = {
+    "deviceid", "devicename", "deviceidentifier", "deviceuuid", "hardwareid",
+    "serial", "serialnumber", "mac", "macaddress", "bluetoothaddress", "imei",
+}
+
+
+def reject_device_identifiers(document):
+    """Keep common device identifiers out of pass-through exchange fields."""
+    pending = [document]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            for key, value in current.items():
+                if re.sub(r"[^a-z0-9]", "", key.lower()) in PRIVATE_KEYS:
+                    raise ValueError("exchange data must omit raw device identifiers")
+                if isinstance(value, (dict, list)):
+                    pending.append(value)
+        elif isinstance(current, list):
+            pending.extend(value for value in current if isinstance(value, (dict, list)))
+
+
 def validate_document(document, kind):
     if not isinstance(document, dict) or type(document.get("schema_version")) is not int or document["schema_version"] != VERSION or document.get("kind") != kind:
         raise ValueError(f"expected a version {VERSION} {kind} document")
+    reject_device_identifiers(document)
     session = document.get("session")
     if not isinstance(session, dict):
         raise ValueError("session must be an object")

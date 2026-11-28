@@ -19,7 +19,7 @@ def write_fixture(path, overrides=None):
         "TotalAcceleration.csv": f"{MOTION_HEADER}\n{BASE},0,9.9,0.2,0.1\n",
         "Gyroscope.csv": f"{MOTION_HEADER}\n{BASE},0,0.3,0.2,0.1\n",
         "Location.csv": f"{LOCATION_HEADER}\n{BASE - 1},-0.000000001,1,1,1,1,1,0,10,0,11,-45,-30\n{BASE + 200_000_000},0.2,1,1,1,1,40,0,10,0,11,45,30\n{BASE + 1_500_000_000},1.5,1,1,1,1,6,0,10,0,11,46,31\n",
-        "Orientation.csv": f"time,seconds_elapsed,qx\n{BASE + 2_700_000_000},2.7,0\n",
+        "Orientation.csv": f"time,seconds_elapsed,qx,qy,qz,qw\n{BASE + 2_700_000_000},2.7,0,0,0,1\n",
         "Annotation.csv": "",
     }
     files.update(overrides or {})

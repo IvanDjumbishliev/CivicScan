@@ -1,6 +1,6 @@
 # Verification summary
 
-The automated suite passed 11 tests. The CLI inspection, import, simulation, merge, and CSV export also passed end to end with an Android-shaped synthetic fixture. The fixture uses synthetic coordinates and metadata.
+The automated suite passed 21 tests. The CLI inspection, import, simulation, merge, and CSV export also passed end to end with an Android-shaped synthetic fixture. The fixture uses synthetic coordinates and metadata.
 
 | Synthetic run measure | Result |
 | --- | --- |
@@ -33,4 +33,4 @@ Inspected the user-supplied ZIP and ran the full CLI pipeline with a 100 ms synt
 | Acceleration time differences | −16 to +42 ms, median absolute 8 ms |
 | CSV export | 309 data rows |
 
-Checked that the actual device ID and device name were absent from the generated exports and that matched GPS fixes were within the session bounds. The raw ZIP and private outputs are Git-ignored. Reproduce the run using [README.md](README.md).
+Repeated the actual-recording pipeline after the pre-integration review and obtained the same counts and matching results. Checked that the actual device ID and device name were absent from the generated exports and that matched GPS fixes were within the session bounds. The raw ZIP and private outputs are Git-ignored. Reproduce the run using [README.md](README.md).

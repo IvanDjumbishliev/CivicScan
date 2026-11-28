@@ -23,6 +23,8 @@ python3 -m integration.cli merge --phone "$work/phone.json" --hardware "$work/ha
 python3 -m integration.cli export "$work/merged.json" --format csv --out "$work/merged.csv"
 ```
 
+Import assigns a new opaque session ID. Preserve the resulting phone JSON or pass the existing `--session-id` when re-importing the same recording for existing hardware data.
+
 Label synthetic ZIP imports with `--synthetic`. Simulator output is always synthetic. The merged export marks observations containing synthetic input while each nested phone or hardware record keeps its own flag. Normalized phone exports keep precise location data, so keep those exports private along with the ZIP.
 
 ## Reproduce with the synthetic fixture

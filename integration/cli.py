@@ -7,6 +7,9 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile
+from zlib import error as CompressionError
+
+from .contract import scalar, validate_document
 
 from .importer import import_phone
 from .simulator import simulate
@@ -17,9 +20,21 @@ def _invalid_constant(value):
     raise ValueError(f"invalid JSON number {value}")
 
 
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field in JSON input")
+        result[key] = value
+    return result
+
+
 def _read(path):
     with path.open(encoding="utf-8") as stream:
-        return json.load(stream, parse_constant=_invalid_constant)
+        return json.load(
+            stream, parse_constant=_invalid_constant,
+            parse_float=lambda value: scalar(value, "JSON number"), object_pairs_hook=_unique_fields,
+        )
 
 
 def _json(data):
@@ -54,6 +69,12 @@ def _inspection(phone):
     }
 
 
+def _spreadsheet_safe(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
 def _csv_observations(document, stream):
     if document.get("kind") != "merged_observations":
         raise ValueError("CSV export requires merged observations")
@@ -69,14 +90,15 @@ def _csv_observations(document, stream):
         match = row["gps_match"] or {}
         location = match.get("sample", {})
         acceleration = row["effective_acceleration"] or {}
-        writer.writerow((
+        values = (
             document["schema_version"], packet["timestamp_ms"], packet["sequence"], packet["distance_mm"],
             location.get("latitude_deg"), location.get("longitude_deg"), location.get("accuracy_m"),
             match.get("delta_ms"), match.get("low_confidence"),
             *(acceleration.get("values_m_s2", {}).get(axis) for axis in "xyz"),
             acceleration.get("acceleration_type"), acceleration.get("frame"), acceleration.get("delta_ms"),
             row["synthetic"],
-        ))
+        )
+        writer.writerow(map(_spreadsheet_safe, values))
 
 
 def main(argv=None):
@@ -134,11 +156,15 @@ def main(argv=None):
             sys.stdout.write(_json({"synthetic": merged["session"]["synthetic"], **merged["summary"]}))
         else:
             document = _read(args.input)
+            kind = document.get("kind") if isinstance(document, dict) else None
+            if kind not in ("phone_telemetry", "hardware_telemetry", "merged_observations"):
+                raise ValueError("expected a toolkit exchange document")
+            validate_document(document, kind)
             if args.format == "csv":
                 _write(args.out, lambda stream: _csv_observations(document, stream))
             else:
                 _write_json(args.out, document)
-    except (ValueError, TypeError, KeyError, OSError, BadZipFile, csv.Error) as error:
+    except (ValueError, TypeError, KeyError, OSError, BadZipFile, csv.Error, CompressionError, EOFError, RuntimeError) as error:
         parser.exit(2, f"error: {error}\n")
 
 

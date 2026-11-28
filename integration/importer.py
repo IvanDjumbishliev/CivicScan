@@ -3,12 +3,20 @@
 import csv
 from io import TextIOWrapper
 from pathlib import PurePosixPath
+from uuid import uuid4
 from zipfile import ZipFile
 
 from .contract import MOTION, SENSORS, boolean, decimal_integer, envelope, identifier, integer, scalar
 
 FILES = dict(zip(SENSORS, ("Location.csv", "Accelerometer.csv", "TotalAcceleration.csv", "Gravity.csv", "Gyroscope.csv")))
-SUPPLEMENTAL = ("Orientation.csv", "GyroscopeUncalibrated.csv", "AccelerometerUncalibrated.csv")
+SUPPLEMENTAL = {
+    "Orientation.csv": ("qx", "qy", "qz", "qw"),
+    "GyroscopeUncalibrated.csv": ("x", "y", "z"),
+    "AccelerometerUncalibrated.csv": ("x", "y", "z"),
+}
+MAX_CSV_BYTES = 16 * 1024 * 1024
+MAX_RECORDING_BYTES = 64 * 1024 * 1024
+MAX_CSV_ROWS = 100_000
 KNOWN_FILES = ("Metadata.csv", *FILES.values(), *SUPPLEMENTAL, "Annotation.csv")
 
 
@@ -16,21 +24,25 @@ def _rows(archive, member, name, required=()):
     if member.file_size == 0:
         return
     with archive.open(member) as raw, TextIOWrapper(raw, encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader((line for line in stream if line.strip()), strict=True)
-        headers = [header.strip() for header in reader.fieldnames or []]
-        if not headers:
-            return
-        if "" in headers or len(set(headers)) != len(headers):
-            raise ValueError(f"{name}: blank or duplicate headers")
-        missing = set(required) - set(headers)
-        if missing:
-            raise ValueError(f"{name}: missing headers {', '.join(sorted(missing))}")
-        reader.fieldnames = headers
-        for row in reader:
-            if None in row or any(value is None for value in row.values()):
-                raise ValueError(f"{name}: row {reader.line_num} has the wrong number of columns")
-            yield reader.line_num, row
-
+        reader = csv.reader(stream, strict=True)
+        try:
+            headers = next(([value.strip() for value in row] for row in reader if row), [])
+            if not headers:
+                return
+            canonical = [header.casefold() for header in headers] if name == "Metadata.csv" else headers
+            if "" in headers or len(set(canonical)) != len(headers):
+                raise ValueError(f"{name}: blank or duplicate headers")
+            missing = set(required) - set(headers)
+            if missing:
+                raise ValueError(f"{name}: missing headers {', '.join(sorted(missing))}")
+            for count, row in enumerate((row for row in reader if row), 1):
+                if count > MAX_CSV_ROWS:
+                    raise ValueError(f"{name}: exceeds {MAX_CSV_ROWS} CSV rows")
+                if len(row) != len(headers):
+                    raise ValueError(f"{name}:{reader.line_num}: incorrect column count")
+                yield reader.line_num, dict(zip(headers, row))
+        except (csv.Error, UnicodeError) as error:
+            raise ValueError(f"{name}:{reader.line_num}: malformed CSV: {error}") from error
 
 def _timestamp(row):
     original = row["time"].strip()
@@ -60,17 +72,21 @@ def import_phone(path, *, session_id=None, synthetic=False):
     streams = {sensor: [] for sensor in SENSORS}
     canonical = {name.lower(): name for name in KNOWN_FILES}
     counts = dict.fromkeys(KNOWN_FILES, 0)
-    supplemental_times = []
-    latest_ns = None
+    first_supplemental = latest_ns = None
     with ZipFile(path) as archive:
         members = {}
         for member in archive.infolist():
             name = canonical.get(PurePosixPath(member.filename).name.lower())
             if not name or member.is_dir() or member.filename.startswith("__MACOSX/"):
                 continue
+            if member.file_size > MAX_CSV_BYTES:
+                raise ValueError(f"{name}: exceeds the uncompressed CSV size limit")
             if name in members:
                 raise ValueError(f"ZIP contains multiple {name} files")
             members[name] = member
+
+        if sum(member.file_size for member in members.values()) > MAX_RECORDING_BYTES:
+            raise ValueError("recording exceeds the total uncompressed CSV size limit")
 
         meta = {}
         if "Metadata.csv" in members:
@@ -118,23 +134,25 @@ def import_phone(path, *, session_id=None, synthetic=False):
             counts[name] = len(streams[sensor])
             streams[sensor].sort(key=lambda item: int(item["timestamp_ns"]))
 
-        for name in SUPPLEMENTAL:
+        for name, fields in SUPPLEMENTAL.items():
             if name not in members:
                 continue
-            for line, row in _rows(archive, members[name], name, ("time",)):
+            for line, row in _rows(archive, members[name], name, ("time", *fields)):
                 try:
                     ns, _, _ = _timestamp(row)
+                    for field in fields:
+                        scalar(row[field], field)
                 except ValueError as error:
                     raise ValueError(f"{name}:{line}: {error}") from error
-                supplemental_times.append(ns)
+                first_supplemental = ns if first_supplemental is None else min(first_supplemental, ns)
                 latest_ns = ns if latest_ns is None else max(latest_ns, ns)
                 counts[name] += 1
         if "Annotation.csv" in members:
             counts["Annotation.csv"] = sum(1 for _ in _rows(archive, members["Annotation.csv"], "Annotation.csv"))
 
     earliest = min((int(rows[0]["timestamp_ns"]) for rows in streams.values() if rows), default=None)
-    if supplemental_times:
-        earliest = min(min(supplemental_times), earliest) if earliest is not None else min(supplemental_times)
+    if first_supplemental is not None:
+        earliest = min(first_supplemental, earliest) if earliest is not None else first_supplemental
     start_basis = "metadata" if start is not None else "inferred_first_sample" if earliest is not None else "unknown"
     if start is None and earliest is not None:
         start = earliest // 1_000_000
@@ -143,8 +161,12 @@ def import_phone(path, *, session_id=None, synthetic=False):
         sensor: sum(sample["timestamp_ms"] < start for sample in rows) if start is not None else 0
         for sensor, rows in streams.items()
     }
+    session_id = identifier(session_id if session_id is not None else str(uuid4()), "session_id")
+    for samples in streams.values():
+        for sample in samples:
+            sample["session_id"] = session_id
     session = {
-        "session_id": identifier(session_id if session_id is not None else (f"phone-{start}" if start is not None else "phone-empty"), "session_id"),
+        "session_id": session_id,
         "start_ms": start, "start_basis": start_basis,
         "end_ms": end, "end_basis": "inferred_latest_sensor_sample" if end is not None else "unknown",
         "synthetic": synthetic,
