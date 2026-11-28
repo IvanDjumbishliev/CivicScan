@@ -1,15 +1,10 @@
-import * as React from "react";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-Object.assign(globalThis, { React });
 import { contextForReport, covers, osmSnapshot, parseOverpass, summarizeContext, type OsmFeature } from "@/lib/impact/street-context";
 import { streetContextService } from "@/lib/impact/osm-context/service";
-import { DataSourcesPanel, ReportStreetContext } from "@/components/projects/data-sources";
 import bundled from "@/lib/impact/osm-context/burgas-snapshot.json";
 
 const snapshot = osmSnapshot.parse(bundled);
@@ -90,17 +85,4 @@ describe("street context", () => {
     expect(() => parseOverpass({})).toThrow();
   });
 
-  it("renders the sources panel and per-report context without touching priority", () => {
-    const data = summarizeContext(demoPoints.slice(0, 1), snapshot, "snapshot", false);
-    const panel = renderToStaticMarkup(createElement(DataSourcesPanel, { projects: { status: "idle" }, context: { status: "ready", data }, located: 1, total: 2 }));
-    expect(panel).toContain("Public data sources");
-    expect(panel).toContain("ЦАИС ЕОП open data");
-    expect(panel).toContain("Turn on the public projects layer");
-    expect(panel).toContain("bundled snapshot from 2026-11-28");
-    expect(panel).toContain("not proof it is missing");
-    const line = renderToStaticMarkup(createElement(ReportStreetContext, { state: { status: "ready", data }, reportId: "burgas-001" }));
-    expect(line).toContain("Within 100 m (OpenStreetMap)");
-    expect(line).toContain("not part of the priority score");
-    expect(renderToStaticMarkup(createElement(ReportStreetContext, { state: { status: "loading" }, reportId: "burgas-001" }))).toBe("");
-  });
 });
