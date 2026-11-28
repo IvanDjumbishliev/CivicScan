@@ -50,3 +50,18 @@ it("live analysis uses Ollama when configured and falls back to the pixel heuris
   expect(fallback.detected).toBe(false);
   expect(fallback.explanation).toMatch(/Local AI unavailable; pixel heuristic used/);
 });
+
+it("logs whether Ollama gave no response or an unusable one", async () => {
+  process.env.CIVICSCAN_OLLAMA_MODEL = "gemma3:4b";
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const photo = await jpeg();
+  const logged = async (fetcher: typeof fetch) => {
+    await liveProvider(fetcher).analyze(photo);
+    return String(warn.mock.lastCall?.[0]);
+  };
+
+  expect(await logged(async () => { throw new DOMException("timed out", "TimeoutError"); })).toMatch(/did not respond before the timeout \(model gemma3:4b, after [\d.]+ s\)/);
+  expect(await logged(async () => { throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); })).toMatch(/did not respond: connection failed \(ECONNREFUSED\)/);
+  expect(await logged(reply(answer, 500))).toMatch(/no usable answer: Ollama HTTP 500/);
+});
