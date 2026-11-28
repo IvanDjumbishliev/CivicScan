@@ -35,17 +35,6 @@ pio device monitor
 
 Press reset after the monitor opens. The test checks for a reply at I²C address `0x29`, the model ID, driver setup, and 20 samples, of which at least 15 must be valid and within 30-4000 mm. Later checks are ignored when an earlier step fails. It does not check accuracy, so compare the live readings that follow against a ruler.
 
-### MPU6050 motion sensor test
-
-The test uses the I²C pins set in `include/config.h`, so connect the MPU6050 SDA and SCL to those pins, and use a common ground. Check the supply voltage for your breakout, keep SDA and SCL at 3.3 V logic, and wire with the power off.
-
-```sh
-pio test -e esp32cam -f test_mpu6050 --without-testing
-pio device monitor
-```
-
-Press reset after the monitor opens and keep the board still until the results print. The test checks for a reply at `0x68` or `0x69`, a chip ID of `0x68`, configuration, and 50 resting samples. Those must not all be identical, mean acceleration must be within 1.5 m/s² of gravity, and each mean gyro axis within 0.40 rad/s of zero. It does not calibrate the sensor or check accuracy. Tilt and rotate the board during the live readings that follow. The main firmware has its own driver in `src/mpu6050.cpp`, using wider ranges (±8 g and ±500 deg/s).
-
 ### Proximity buzzer test
 
 The test beeps louder as a target gets closer to the HC-SR04: silent at 600 mm or more, loudest at 50 mm or less. Wire the sensor as described in the HC-SR04 section. It drives a passive buzzer with a 2700 Hz PWM tone and sets loudness by duty cycle, from about 2% up to a 10% cap. Range, volume, and pitch are set in `include/proximity_buzzer.h`. Wire with the power off:
@@ -90,15 +79,15 @@ Press reset after the monitor opens. Face a large, hard, flat surface 100-1000 m
 
 ### All hardware together
 
-Checks the OV3660, HC-SR04, MPU6050, and buzzer one at a time, then runs them together for 15 seconds, using the wiring above.
+Checks the OV3660, HC-SR04, and buzzer one at a time, then runs them together for 15 seconds, using the wiring above.
 
 ```sh
 pio test -e esp32cam -f test_all --without-testing
 pio device monitor
 ```
 
-Press reset after the monitor opens. Keep the board still and face a flat surface 100-500 mm away until the results print. A missing part fails its own check, and the others still run. The combined check passes only if every part started, no camera frame or motion read failed, and at least 70% of distance readings were valid. Listen for the buzzer yourself. The test does not exercise Wi-Fi or save an image; use the OV3660 test to view one.
+Press reset after the monitor opens. Face a flat surface 100-500 mm away until the results print. A missing part fails its own check, and the others still run. The combined check passes only if every part started, no camera frame failed, and at least 70% of distance readings were valid. Listen for the buzzer yourself. The test does not exercise Wi-Fi or save an image; use the OV3660 test to view one.
 
 If automatic uploading fails, consult the MB board manual for BOOT/GPIO0 and reset sequencing. Disconnect boot straps after flashing and reset into normal mode. Watch serial logs for the IP, sensor status, I²C addresses, session changes, and HTTP status.
 
-Start a Live scan in the phone UI with the matching device ID. GPS and event-triggered device pictures require explicit permission or opt-in. Aim the camera at the surface and keep faces and license plates out of frame. There is no embedded GPS. The firmware publishes HC-SR04 distance and uncalibrated MPU6050 motion readings; a missing sensor's values are sent as null. It also drives the proximity buzzer, using the wiring and settings of the buzzer test. Ranging and the buzzer run in their own task, so they work without Wi-Fi or an active scan. See [Hardware](../../docs/HARDWARE.md) for bench checks.
+Start a Live scan in the phone UI with the matching device ID. GPS and event-triggered device pictures require explicit permission or opt-in. Aim the camera at the surface and keep faces and license plates out of frame. There is no embedded GPS. The firmware publishes HC-SR04 distance, or null when there is no valid reading. It has no motion sensor: acceleration and angular velocity are always null, and heartbeats report motion as unavailable. It also drives the proximity buzzer, using the wiring and settings of the buzzer test. Ranging and the buzzer run in their own task, so they work without Wi-Fi or an active scan. See [Hardware](../../docs/HARDWARE.md) for bench checks.
