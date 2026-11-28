@@ -33,6 +33,17 @@ pio device monitor
 
 Press reset after the monitor opens. The test checks for a reply at I²C address `0x29`, the model ID, driver setup, and 20 samples, of which at least 15 must be valid and within 30-1300 mm. Later checks are ignored when an earlier step fails. It does not check accuracy, so compare the live readings that follow against a ruler.
 
+### MPU6050 motion sensor test
+
+The test uses the I²C pins set in `include/config.h`, so the MPU6050 can share the bus with the VL53L1X: connect SDA to SDA, SCL to SCL, and use a common ground. Check the supply voltage for your breakout, keep SDA and SCL at 3.3 V logic, and wire with the power off.
+
+```sh
+pio test -e esp32cam -f test_mpu6050 --without-testing
+pio device monitor
+```
+
+Press reset after the monitor opens and keep the board still until the results print. The test checks for a reply at `0x68` or `0x69`, a chip ID of `0x68`, configuration, and 50 resting samples. Those must not all be identical, mean acceleration must be within 1.5 m/s² of gravity, and each mean gyro axis within 0.40 rad/s of zero. It does not calibrate the sensor or check accuracy. Tilt and rotate the board during the live readings that follow. This test does not enable motion data in the main firmware.
+
 If automatic uploading fails, consult the MB board manual for BOOT/GPIO0 and reset sequencing. Disconnect boot straps after flashing and reset into normal mode. Watch serial logs for the IP, sensor status, I²C addresses, session changes, and HTTP status.
 
 Start a Live scan in the phone UI with the matching device ID. GPS and event-triggered device pictures require explicit permission or opt-in. Aim the camera at the surface and keep faces and license plates out of frame. There is no embedded GPS or enabled motion driver. See [Hardware](../../docs/HARDWARE.md) for bench checks.
