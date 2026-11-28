@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CircleCheck, ExternalLink, Landmark, MapPin, X } from "lucide-react";
-import type { InfrastructureReport, Mode } from "@/lib/contracts";
+import type { InfrastructureReport } from "@/lib/contracts";
 import { currentPriority } from "@/lib/impact";
 import { notDoneSignal, projectKindLabel, type PublicProject, type ReviewFlag } from "@/lib/impact/projects";
 import type { ProjectsState } from "@/components/ui/use-projects";
@@ -30,9 +30,9 @@ function Procurement({ state, projects }: { state: ProjectsState; projects: Publ
  * Compact card for the report selected on the map or in the queue: barrier facts, the matched public
  * procurement on its street, and a NOT DONE indicator.
  */
-export function ReportCard({ report, reports, state, flags, mode, onClose }: {
+export function ReportCard({ report, reports, state, flags, onClose }: {
   report: InfrastructureReport; reports: readonly InfrastructureReport[]; state: ProjectsState;
-  flags?: ReadonlyMap<string, ReviewFlag>; mode: Mode; onClose: () => void;
+  flags?: ReadonlyMap<string, ReviewFlag>; onClose: () => void;
 }) {
   const signal = state.status === "ready" ? notDoneSignal(report, reports, state.data, flags) : null;
   const where = signal?.street ? `ул. „${signal.street}“` : report.location ? `${report.location.latitude.toFixed(4)}, ${report.location.longitude.toFixed(4)}` : "Location unresolved";
@@ -54,6 +54,6 @@ export function ReportCard({ report, reports, state, flags, mode, onClose }: {
           ? `Public money on record + ${signal.nearbyOpen} open reports on this street. Street-level signal to verify on site, not a legal or completion verdict.`
           : signal ? `${signal.nearbyOpen} open report${signal.nearbyOpen === 1 ? "" : "s"} here${signal.projects.length ? "" : ", no matched procurement"}.` : "Open barrier report."}</small>
       </div>}
-    <Link className="card-link" href={`/reports?mode=${mode}&id=${report.id}`}>Full report →</Link>
+    <Link className="card-link" href={`/reports?id=${report.id}`}>Full report →</Link>
   </section>;
 }

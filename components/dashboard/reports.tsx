@@ -4,15 +4,14 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ClipboardList, Plus, Save } from "lucide-react";
-import { category, level, reportResponse, status, type InfrastructureReport, type Mode } from "@/lib/contracts";
+import { category, level, reportResponse, status, type InfrastructureReport } from "@/lib/contracts";
 import { api, body } from "@/lib/contracts/client";
 import { AssumptionsFields, readAssumptions } from "@/components/ui/assumptions-fields";
 import { categoryLabel } from "@/components/ui/labels";
-import { ModeSelect } from "@/components/ui/mode-select";
 import { ReportDetails } from "@/components/ui/report-details";
 import { SeverityIcon, severityLabel, statusLabel } from "@/components/ui/severity";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
-import { useReports } from "@/components/ui/use-reports";
+import { useAllReports } from "@/components/ui/use-reports";
 import { useStreetProjects } from "@/components/ui/use-projects";
 import { ReportStreetProjects } from "@/components/projects/project-panel";
 import { reviewFlags, type ReportPoint } from "@/lib/impact/projects";
@@ -56,10 +55,9 @@ function Editor({ report, onSave }: { report: InfrastructureReport; onSave: (rep
 
 export function Reports() {
   const params = useSearchParams();
-  const [mode, setMode] = useState<Mode>(params.get("mode") === "live" ? "live" : "demo");
   const [selected, setSelected] = useState(params.get("id") ?? "");
   const [search, setSearch] = useState("");
-  const { reports, setReports, loading, error } = useReports(mode);
+  const { reports, setReports, loading, error } = useAllReports();
   const filtered = reports.filter((r) => `${r.title} ${r.description} ${categoryLabel[r.category]} ${r.severity.level} ${r.status}`.toLowerCase().includes(search.toLowerCase().trim()));
   const current = filtered.find((r) => r.id === selected) ?? filtered[0];
   const [lookup, setLookup] = useState(false);
@@ -68,14 +66,14 @@ export function Reports() {
   const projectState = useStreetProjects(points, lookup);
   const flags = useMemo(() => reviewFlags(projectState.status === "ready" ? projectState.data.projects : [], reports), [projectState, reports]);
   return <main id="main" tabIndex={-1} className="shell page">
-    <header className="page-head"><div><h1>Barrier reports</h1><p>Review evidence, update assumptions, and track each barrier until it is resolved.</p></div><ModeSelect value={mode} onChange={setMode} /></header>
+    <header className="page-head"><div><h1>Barrier reports</h1><p>Review, update and resolve.</p></div></header>
     <div className="dash-grid reports-grid">
-      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ClipboardList size={19} /></span><div><h2>Observations</h2><p>{mode === "demo" ? "Demo workspace · synthetic data" : "Live workspace"}</p></div></div>
-        <div className="filter-row"><label>Search reports<input type="search" aria-controls="report-results" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by title, category, or severity" /></label></div>
+      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ClipboardList size={19} /></span><div><h2>Observations</h2><p>Seeded demo + field reports</p></div></div>
+        <div className="filter-row"><label>Search reports<input type="search" aria-controls="report-results" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Title, category or severity" /></label></div>
         <p className="result-count" role="status">{loading ? "" : search.trim() ? `${filtered.length} of ${reports.length} reports match “${search.trim()}”` : `${reports.length} reports`}</p>
         {error && <p className="error" role="alert">{error}</p>}
-        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul id="report-results" className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" onClick={() => setSelected(r.id)} aria-pressed={current?.id === r.id} aria-controls="selected-report"><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} severity · {categoryLabel[r.category]} · {statusLabel[r.status]}</small><SyntheticTag report={r} /></span></button></li>)}</ul> : <p id="report-results" className="empty">No matching barrier reports. Clear the search to see all reports.</p>}
-        <div className="queue-action"><Link className="button secondary" href={`/scan?mode=${mode}#manual-report`}><Plus size={18} /> Report a barrier</Link></div>
+        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul id="report-results" className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" onClick={() => setSelected(r.id)} aria-pressed={current?.id === r.id} aria-controls="selected-report"><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} severity · {categoryLabel[r.category]} · {statusLabel[r.status]}</small><SyntheticTag report={r} /></span></button></li>)}</ul> : <p id="report-results" className="empty">No matches. Clear the search.</p>}
+        <div className="queue-action"><Link className="button secondary" href="/scan#manual-report"><Plus size={18} /> Report a barrier</Link></div>
       </section>
       {current && <section id="selected-report" className="panel section" aria-label="Selected report details"><ReportDetails report={current} />{current.location && <ReportStreetProjects state={projectState} reportId={current.id} flags={flags} onEnable={() => setLookup(true)} />}<Editor key={current.id} report={current} onSave={(updated) => setReports((old) => old.map((item) => item.id === updated.id ? updated : item))} /></section>}
     </div>

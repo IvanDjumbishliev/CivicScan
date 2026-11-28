@@ -418,7 +418,7 @@ describe("NOT DONE signal and report card", () => {
     createdAt: "2026-11-28T10:00:00.000Z", updatedAt: "2026-11-28T10:00:00.000Z", status: "pending", source: "synthetic",
     impact: estimateImpact(demoAssumptions, "moderate"), evidence: null, ...overrides,
   });
-  const card = (props: Partial<React.ComponentProps<typeof ReportCard>>) => render(ReportCard, { report: report(), reports: [report()], state: { status: "ready", data: ready([project()], streets) }, mode: "demo", onClose: () => {}, ...props });
+  const card = (props: Partial<React.ComponentProps<typeof ReportCard>>) => render(ReportCard, { report: report(), reports: [report()], state: { status: "ready", data: ready([project()], streets) }, onClose: () => {}, ...props });
 
   it("shows report facts, the matched project name and budget, and a red NOT DONE with a neutral note", () => {
     const html = card({ reports: [report(), report({ id: "other-alex", location: { ...far, accuracyM: 8 } })] });

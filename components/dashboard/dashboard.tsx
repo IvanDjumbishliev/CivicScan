@@ -3,12 +3,11 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, MapPin, ListFilter, OctagonAlert, ScanLine } from "lucide-react";
-import { category, level, type Mode } from "@/lib/contracts";
+import { category, level } from "@/lib/contracts";
 import { ReportMap } from "@/components/map/report-map";
 import { categoryLabel, fmt, percent } from "@/components/ui/labels";
-import { ModeSelect } from "@/components/ui/mode-select";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
-import { useReports } from "@/components/ui/use-reports";
+import { useAllReports } from "@/components/ui/use-reports";
 import { useStreetProjects } from "@/components/ui/use-projects";
 import { ProjectLayerToggle, ProjectPanel } from "@/components/projects/project-panel";
 import { ReportCard } from "@/components/projects/report-card";
@@ -19,11 +18,10 @@ import { currentPriority, defaultPriorityConfig, highPriorityThreshold, rankByCu
 const noProjects: PublicProject[] = [];
 
 export function Dashboard() {
-  const [mode, setMode] = useState<Mode>("demo");
   const [selected, setSelected] = useState<string>();
   const [categoryFilter, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
-  const { reports, loading, error } = useReports(mode);
+  const { reports, loading, error } = useAllReports();
   const [showProjects, setShowProjects] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>();
   // Street lookups use every located report in this mode, not only the filtered ones, so filtering does not refetch.
@@ -37,9 +35,8 @@ export function Dashboard() {
   const filtered = useMemo(() => rankByCurrentPriority(reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity))), [reports, categoryFilter, severity]);
   const focused = reports.find((r) => r.id === selected);
   const summary = useMemo(() => summarizeReports(reports), [reports]);
-  const switchMode = (next: Mode) => { setMode(next); setSelected(undefined); setSelectedProject(undefined); };
   return <main id="main" tabIndex={-1} className="shell page dashboard">
-    <header className="page-head"><div><p className="eyebrow"><span /> Pedestrian accessibility</p><h1>Barrier dashboard</h1><p>{mode === "demo" ? "Burgas · synthetic demo data" : "Live field reports"}</p></div><ModeSelect value={mode} onChange={switchMode} /></header>
+    <header className="page-head"><div><p className="eyebrow"><span /> Pedestrian accessibility</p><h1>Barrier dashboard</h1><p>Burgas · seeded demo reports and new field reports</p></div></header>
     {error && <p role="alert" className="error">{error}</p>}
     <section className="metrics" aria-label="Report totals">
       <article className="panel metric"><span className="tile-icon"><MapPin size={20} /></span><p>Open barriers</p><strong>{loading ? "—" : summary.open} <small>{loading ? "" : `of ${summary.total}`}</small></strong></article>
@@ -52,7 +49,7 @@ export function Dashboard() {
         <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} describedBy="map-help"
           projects={projects} selectedProject={selectedProject ?? projects[0]?.id} onSelectProject={setSelectedProject} />
         <div className="map-controls"><SeverityLegend /><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectState.status === "ready" ? projectState.data.projects.length : undefined} /></div>
-        {focused ? <ReportCard key={focused.id} report={focused} reports={reports} state={projectState} flags={flags} mode={mode} onClose={() => setSelected(undefined)} />
+        {focused ? <ReportCard key={focused.id} report={focused} reports={reports} state={projectState} flags={flags} onClose={() => setSelected(undefined)} />
           : !loading && reports.length > 0 && <p className="map-hint">Click a marker for details.</p>}
       </section>
       <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Accessibility {percent(defaultPriorityConfig.accessibility)} · Severity {percent(defaultPriorityConfig.severity)} · Disruption {percent(defaultPriorityConfig.time)}</p></div></div>
@@ -63,6 +60,6 @@ export function Dashboard() {
       </section>
     </div>
     {showProjects && <ProjectPanel state={projectState} flags={flags} selected={selectedProject} onSelect={setSelectedProject} />}
-    {!loading && !error && !reports.length && <section className="panel section"><p>{mode === "demo" ? "No demo reports yet. Run npm run seed:demo." : "No live reports yet."}</p><Link className="button primary" href={`/scan?mode=${mode}`}><ScanLine size={18} /> Report a barrier</Link></section>}
+    {!loading && !error && !reports.length && <section className="panel section"><p>No reports yet. Run npm run seed:demo or scan a barrier.</p><Link className="button primary" href="/scan"><ScanLine size={18} /> Report a barrier</Link></section>}
   </main>;
 }
