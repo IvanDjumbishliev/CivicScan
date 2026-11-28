@@ -2,43 +2,64 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Clock3, MapPin, ListFilter, ScanLine } from "lucide-react";
-import { category, level, type Mode } from "@/lib/contracts";
+import { AlertTriangle, MapPin, ListFilter, OctagonAlert, ScanLine } from "lucide-react";
+import { category, level } from "@/lib/contracts";
 import { ReportMap } from "@/components/map/report-map";
-import { categoryLabel, fmt } from "@/components/ui/labels";
-import { ModeSelect } from "@/components/ui/mode-select";
-import { ReportDetails } from "@/components/ui/report-details";
-import { useReports } from "@/components/ui/use-reports";
+import { categoryLabel, fmt, percent } from "@/components/ui/labels";
+import { SyntheticTag } from "@/components/ui/synthetic-tag";
+import { useAllReports } from "@/components/ui/use-reports";
+import { useStreetProjects } from "@/components/ui/use-projects";
+import { ProjectLayerToggle, ProjectPanel } from "@/components/projects/project-panel";
+import { ReportCard } from "@/components/projects/report-card";
+import { reviewFlags, type PublicProject, type ReportPoint } from "@/lib/impact/projects";
+import { SeverityIcon, SeverityLegend, priorityText, severityLabel, statusLabel } from "@/components/ui/severity";
+import { currentPriority, defaultPriorityConfig, highPriorityThreshold, rankByCurrentPriority, summarizeReports } from "@/lib/impact";
+
+const noProjects: PublicProject[] = [];
 
 export function Dashboard() {
-  const [mode, setMode] = useState<Mode>("demo");
   const [selected, setSelected] = useState<string>();
   const [categoryFilter, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
-  const { reports, loading, error } = useReports(mode);
-  const filtered = useMemo(() => reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity)).sort((a, b) => b.impact.priority - a.impact.priority), [reports, categoryFilter, severity]);
-  const focused = filtered.find((r) => r.id === selected) ?? filtered[0];
-  const totalHours = reports.reduce((total, r) => total + r.impact.annual.personHours, 0);
-  return <main className="shell page">
-    <header className="page-head"><div><p className="eyebrow"><span /> Infrastructure monitoring</p><h1>City dashboard</h1><p>{mode === "demo" ? "Burgas, Bulgaria · Synthetic observations and illustrative assumptions" : "Field observations and manually entered impact assumptions"}</p></div><ModeSelect value={mode} onChange={setMode} /></header>
+  const { reports, loading, error } = useAllReports();
+  const [showProjects, setShowProjects] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<string>();
+  // Street lookups use every located report in this mode, not only the filtered ones, so filtering does not refetch.
+  const points = useMemo<ReportPoint[]>(() => reports.flatMap((r) => r.location ? [{ id: r.id, latitude: r.location.latitude, longitude: r.location.longitude }] : []), [reports]);
+  // Always matched (cached server-side) so the report card can show procurement; the map layer stays optional.
+  const projectState = useStreetProjects(points, true);
+  const loaded = projectState.status === "ready" ? projectState.data.projects : noProjects;
+  // Stable reference: a new empty array each render would rebuild markers and refit the map on every selection.
+  const projects = useMemo(() => showProjects ? loaded : noProjects, [showProjects, loaded]);
+  const flags = useMemo(() => reviewFlags(loaded, reports), [loaded, reports]);
+  const filtered = useMemo(() => rankByCurrentPriority(reports.filter((r) => (!categoryFilter || r.category === categoryFilter) && (!severity || r.severity.level === severity))), [reports, categoryFilter, severity]);
+  const focused = reports.find((r) => r.id === selected);
+  const summary = useMemo(() => summarizeReports(reports), [reports]);
+  return <main id="main" tabIndex={-1} className="shell page dashboard">
+    <header className="page-head"><div><p className="eyebrow"><span /> Pedestrian accessibility</p><h1>Barrier dashboard</h1><p>Burgas · seeded demo reports and new field reports</p></div></header>
     {error && <p role="alert" className="error">{error}</p>}
     <section className="metrics" aria-label="Report totals">
-      <article className="panel metric"><span className="tile-icon"><MapPin size={20} /></span><p>Total reported issues</p><strong>{loading ? "—" : reports.length}</strong></article>
-      <article className="panel metric"><span className="tile-icon warn"><AlertTriangle size={20} /></span><p>High-priority issues · 70+</p><strong>{loading ? "—" : reports.filter((r) => r.impact.priority >= 70 && r.status !== "resolved").length}</strong></article>
-      <article className="panel metric"><span className="tile-icon"><Clock3 size={20} /></span><p>Estimated annual time lost</p><strong>{loading ? "—" : fmt(totalHours)} <small>person-hours</small></strong></article>
+      <article className="panel metric"><span className="tile-icon"><MapPin size={20} /></span><p>Open barriers</p><strong>{loading ? "—" : summary.open} <small>{loading ? "" : `of ${summary.total}`}</small></strong></article>
+      <article className="panel metric"><span className="tile-icon warn"><AlertTriangle size={20} /></span><p>High priority ({highPriorityThreshold}+)</p><strong>{loading ? "—" : summary.highPriorityOpen}</strong></article>
+      <article className="panel metric"><span className="tile-icon warn"><OctagonAlert size={20} /></span><p>Critical open barriers</p><strong>{loading ? "—" : summary.criticalOpen}</strong></article>
     </section>
+    {!loading && summary.open > 0 && <p className="small">Open barriers only · ≈{fmt(summary.openAnnualPersonHours, 0)} person-hours lost a year (estimate)</p>}
     <div className="dash-grid">
-      <section className="panel map-panel"><div className="panel-heading"><span className="tile-icon"><MapPin size={19} /></span><div><h2>Infrastructure map</h2><p>Select a marker to review the observation</p></div></div>
-        <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} />
-        <div className="legend">{level.options.map((value) => <span key={value}><i className={`dot ${value}`} />{value}</span>)}</div>
+      <section className="panel map-panel"><div className="panel-heading"><span className="tile-icon"><MapPin size={19} /></span><div><h2>Barrier map</h2><p id="map-help" className="sr-only">Select a marker, or Tab to it and press Enter, to open its details. Every marker is also listed in the priority queue.</p></div></div>
+        <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} describedBy="map-help"
+          projects={projects} selectedProject={selectedProject ?? projects[0]?.id} onSelectProject={setSelectedProject} />
+        <div className="map-controls"><SeverityLegend /><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectState.status === "ready" ? projectState.data.projects.length : undefined} /></div>
+        {focused ? <ReportCard key={focused.id} report={focused} reports={reports} state={projectState} flags={flags} onClose={() => setSelected(undefined)} />
+          : !loading && reports.length > 0 && <p className="map-hint">Click a marker for details.</p>}
       </section>
-      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Ranked by severity, delay and accessibility</p></div></div>
+      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Accessibility {percent(defaultPriorityConfig.accessibility)} · Severity {percent(defaultPriorityConfig.severity)} · Disruption {percent(defaultPriorityConfig.time)}</p></div></div>
         <div className="filter-row"><label>Category<select value={categoryFilter} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{category.options.map((value) => <option value={value} key={value}>{categoryLabel[value]}</option>)}</select></label>
-          <label>Severity<select value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">All severity levels</option>{level.options.map((value) => <option key={value}>{value}</option>)}</select></label></div>
-        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button aria-pressed={focused?.id === r.id} onClick={() => setSelected(r.id)}><i className={`dot ${r.severity.level}`} /><span><strong>{r.title}</strong><small>{categoryLabel[r.category]} · {r.status}</small></span><b>{r.impact.priority}</b></button></li>)}</ul> : <p className="empty">No observations match these filters.</p>}
+          <label>Severity<select value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">All severity levels</option>{level.options.map((value) => <option key={value} value={value}>{severityLabel[value]}</option>)}</select></label></div>
+        <p className="result-count" role="status">{loading ? "" : `${filtered.length} of ${reports.length} · highest priority first`}</p>
+        {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" aria-pressed={focused?.id === r.id} aria-controls="selected-barrier" onClick={() => setSelected(r.id)}><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} · {categoryLabel[r.category]} · {statusLabel[r.status]}</small><SyntheticTag report={r} /></span><b title={priorityText(currentPriority(r))}><span className="sr-only">Priority </span>{currentPriority(r)}<span className="sr-only"> out of 100</span></b></button></li>)}</ul> : <p className="empty">No matches. Clear a filter.</p>}
       </section>
     </div>
-    {focused && <section className="panel section"><ReportDetails report={focused} /><Link className="button secondary" href={`/reports?mode=${mode}&id=${focused.id}`}>Review report</Link></section>}
-    {!loading && !reports.length && <Link className="button primary" href="/scan"><ScanLine size={18} /> Create an observation</Link>}
+    {showProjects && <ProjectPanel state={projectState} flags={flags} selected={selectedProject} onSelect={setSelectedProject} />}
+    {!loading && !error && !reports.length && <section className="panel section"><p>No reports yet. Run npm run seed:demo or scan a barrier.</p><Link className="button primary" href="/scan"><ScanLine size={18} /> Report a barrier</Link></section>}
   </main>;
 }

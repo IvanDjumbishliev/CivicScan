@@ -25,3 +25,30 @@ export function useReports(mode: Mode) {
   }, [mode]);
   return { reports: loadedMode === mode ? reports : [], setReports, loading: loadedMode !== mode, error: loadedMode === mode ? error : "" };
 }
+
+const newestFirst = (a: InfrastructureReport, b: InfrastructureReport) => b.createdAt.localeCompare(a.createdAt);
+
+/**
+ * Seeded demo reports and field reports in one list. Storage keeps the two modes apart and every demo
+ * report keeps its "Synthetic demo" label; only the view is combined. `reload()` picks up new reports.
+ */
+export function useAllReports() {
+  const [reports, setReports] = useState<InfrastructureReport[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = (mode: Mode) => api(`/api/reports?mode=${mode}`, reportsResponse, { signal: controller.signal }).then((result) => result.reports);
+    Promise.allSettled([load("demo"), load("live")]).then((results) => {
+      if (controller.signal.aborted) return;
+      const ok = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      setReports(ok.sort(newestFirst));
+      setError(failed && !ok.length ? (failed.reason instanceof Error ? failed.reason.message : "Could not load reports.") : "");
+      setLoading(false);
+    });
+    return () => controller.abort();
+  }, [version]);
+  return { reports, setReports, loading, error, reload: () => setVersion((value) => value + 1) };
+}

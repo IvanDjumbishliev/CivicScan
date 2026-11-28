@@ -11,7 +11,7 @@ export function Nav() {
       <Link href="/" className="brand"><span className="brand-icon"><Radar size={22} /></span>Civic<span>Scan</span></Link>
       <nav aria-label="Main navigation">
         {[
-          { href: "/dashboard", label: "City dashboard", Icon: LayoutDashboard },
+          { href: "/dashboard", label: "Dashboard", Icon: LayoutDashboard },
           { href: "/scan", label: "Scan", Icon: ScanLine },
           { href: "/reports", label: "Reports", Icon: ClipboardList },
         ].map(({ href, label, Icon }) => <Link key={href} href={href} aria-current={path === href ? "page" : undefined}><Icon size={17} /><span>{label}</span></Link>)}

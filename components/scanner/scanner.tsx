@@ -2,15 +2,17 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Activity, Camera, Cpu, LocateFixed, Play, Radio, ScanLine, Square } from "lucide-react";
-import { analyzeResponse, locationResponse, sessionDetail, sessionResponse, type LocationSample, type Mode, type ScanSession, type SessionDetail } from "@/lib/contracts";
+import { Camera, ImageUp, Cpu, ListOrdered, LocateFixed, Play, Square, Volume2 } from "lucide-react";
+import { analyzeResponse, locationResponse, sessionDetail, sessionResponse, type AnalysisResult, type LocationSample, type ScanSession, type SessionDetail } from "@/lib/contracts";
 import { api, body, uploadJpeg } from "@/lib/contracts/client";
-import { demoClient, randomDemoId } from "@/lib/sensors/demo-client";
-import { syntheticLocation } from "@/lib/sensors/simulator";
-import { ModeSelect } from "@/components/ui/mode-select";
-import { fmt } from "@/components/ui/labels";
+import { analyzePixels, heuristicLabel } from "@/lib/analysis/heuristic";
+import { currentPriority, rankByCurrentPriority } from "@/lib/impact";
+import { categoryLabel, fmt } from "@/components/ui/labels";
+import { SeverityIcon, priorityText, severityLabel } from "@/components/ui/severity";
+import { SyntheticTag } from "@/components/ui/synthetic-tag";
+import { useAllReports } from "@/components/ui/use-reports";
 import { ManualReport } from "./manual-report";
+import { beep, unlockBeeper } from "./beeper";
 
 const activeScanKey = "civicscan.activeScan";
 
@@ -23,9 +25,19 @@ function rememberScan(id: string | null) {
   }
 }
 
-function locationFrom(position: GeolocationPosition, sessionId: string) {
+function locationFrom(position: GeolocationPosition, sessionId: string): LocationSample {
   const { latitude, longitude, accuracy } = position.coords;
   return { sessionId, latitude, longitude, accuracyM: accuracy, timestamp: new Date(position.timestamp).toISOString() };
+}
+
+const gpsReady = () => typeof window !== "undefined" && window.isSecureContext && !!navigator.geolocation;
+
+/** A fresh fix taken now, so a photo uploaded right after it can be matched to a position. */
+function freshFix(sessionId: string) {
+  return new Promise<LocationSample | null>((resolve) => {
+    if (!gpsReady()) return resolve(null);
+    navigator.geolocation.getCurrentPosition((position) => resolve(locationFrom(position, sessionId)), () => resolve(null), { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 });
+  });
 }
 
 async function jpeg(file: File) {
@@ -38,15 +50,22 @@ async function jpeg(file: File) {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Image processing is unavailable.");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("JPEG conversion failed.")), "image/jpeg", 0.78));
+    // Same heuristic the server runs, on the local canvas, for an instant cue before upload.
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const local = analyzePixels({ data: pixels.data, width: pixels.width, height: pixels.height, channels: 4 });
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((result) => result ? resolve(result) : reject(new Error("JPEG conversion failed.")), "image/jpeg", 0.78));
+    return { blob, local };
   } finally {
     image.close();
   }
 }
 
+/**
+ * One scan page: phone camera + GPS (and an optional ESP32-CAM), with every report, seeded demo and new
+ * field reports, in a single list. New reports are saved as field (live) reports; seeded ones keep
+ * their "Synthetic demo" label.
+ */
 export function Scanner() {
-  const params = useSearchParams();
-  const [mode, setMode] = useState<Mode>(params.get("mode") === "live" ? "live" : "demo");
   const [deviceId, setDeviceId] = useState("");
   const [cameraConsent, setCameraConsent] = useState(false);
   const [scan, setScan] = useState<ScanSession | null>(null);
@@ -57,9 +76,12 @@ export function Scanner() {
   const [error, setError] = useState("");
   const [analysisMessage, setAnalysisMessage] = useState("");
   const [analysisReport, setAnalysisReport] = useState("");
+  const [localCheck, setLocalCheck] = useState<AnalysisResult | null>(null);
+  const [sound, setSound] = useState(true);
   const [location, setLocation] = useState<LocationSample | null>(null);
-  const [gps, setGps] = useState("Location permission has not been requested.");
-  const client = useRef<ReturnType<typeof demoClient> | null>(null);
+  const [gps, setGps] = useState("");
+  const { reports, loading, reload } = useAllReports();
+  const soundRef = useRef(true);
   const watch = useRef<number | null>(null);
   const sessionRef = useRef<ScanSession | null>(null);
   const stopping = useRef(false);
@@ -73,20 +95,19 @@ export function Scanner() {
         if (!id) return;
         const state = await api(`/api/sessions/${id}`, sessionDetail, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (state.session.stoppedAt) {
+        // Older demo-mode sessions are not resumed: the scan page now records field reports only.
+        if (state.session.stoppedAt || state.session.mode !== "live") {
           rememberScan(null);
           return;
         }
-        const { session } = state;
-        sessionRef.current = session;
-        if (session.mode === "demo" && session.deviceId?.startsWith("browser-")) client.current = demoClient("", session.deviceId);
-        setDeviceId(session.deviceId ?? "");
-        setMode(session.mode);
-        setCameraConsent(session.cameraAllowed);
+        sessionRef.current = state.session;
+        setDeviceId(state.session.deviceId ?? "");
+        setCameraConsent(state.session.cameraAllowed);
         setDetail(state);
-        setScan(session);
-      } catch (problem) {
-        if (!controller.signal.aborted && problem instanceof Error) setError(problem.message);
+        setScan(state.session);
+      } catch {
+        // A stale or missing session just means starting fresh.
+        rememberScan(null);
       } finally {
         if (!controller.signal.aborted) setRestoring(false);
       }
@@ -99,24 +120,16 @@ export function Scanner() {
     if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
   }, []);
 
+  // Session detail (device heartbeat, sensor stream, device photos) while a scan runs.
   useEffect(() => {
-    if (!scan?.id) return;
+    if (!scan?.id || scan.stoppedAt) return;
     const id = scan.id;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function loop() {
       try {
         if (stopping.current) return;
-        let state = await api(`/api/sessions/${id}`, sessionDetail, { signal: controller.signal });
-        if (!state.session.stoppedAt && client.current && !controller.signal.aborted && !stopping.current) {
-          await client.current.heartbeat();
-          const result = await client.current.tick(state.session);
-          if (result.analysis && !controller.signal.aborted && !stopping.current) {
-            setAnalysisMessage(result.analysis.analysis.explanation);
-            setAnalysisReport(result.analysis.report?.id ?? "");
-          }
-          state = await api(`/api/sessions/${id}`, sessionDetail, { signal: controller.signal });
-        }
+        const state = await api(`/api/sessions/${id}`, sessionDetail, { signal: controller.signal });
         if (controller.signal.aborted || stopping.current) return;
         setDetail(state);
         if (state.session.stoppedAt) {
@@ -129,58 +142,74 @@ export function Scanner() {
       } catch (problem) {
         if (!controller.signal.aborted && !stopping.current && problem instanceof Error) setError(problem.message);
       } finally {
-        if (!controller.signal.aborted && !sessionRef.current?.stoppedAt) timer = setTimeout(loop, 1000);
+        if (!controller.signal.aborted && !sessionRef.current?.stoppedAt) timer = setTimeout(loop, 2000);
       }
     }
     void loop();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [scan?.id]);
+  }, [scan?.id, scan?.stoppedAt]);
 
+  function stopTracking() {
+    if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
+    watch.current = null;
+  }
+
+  function showFix(sample: LocationSample) {
+    setLocation(sample);
+    setGps(`±${fmt(sample.accuracyM)} m`);
+  }
+
+  function postFix(sample: LocationSample) {
+    showFix(sample);
+    const current = sessionRef.current;
+    if (current && !current.stoppedAt) void api("/api/locations", locationResponse, body({ ...sample, sessionId: current.id })).catch(() => {});
+  }
+
+  /** Watches GPS for the active scan (or takes one fix when no scan runs). */
   function locate() {
-    if (!window.isSecureContext || !navigator.geolocation) {
-      setGps("Use HTTPS or localhost for browser GPS. Manual reports still work.");
+    if (!gpsReady()) {
+      setGps("needs HTTPS or localhost");
       return;
     }
-    setGps("Waiting for GPS permission and a location fix…");
+    setGps("locating…");
     const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 };
-    const success = (position: GeolocationPosition) => {
-      const current = sessionRef.current;
-      const sample = locationFrom(position, current?.id ?? "manual");
-      setLocation(sample);
-      setGps(`GPS fix · ±${fmt(sample.accuracyM)} m`);
-      if (current && !current.stoppedAt) {
-        void api("/api/locations", locationResponse, body(sample)).catch((problem: Error) => setGps(problem.message));
-      }
-    };
-    const failure = (problem: GeolocationPositionError) => {
-      setGps(problem.code === 1 ? "GPS permission was denied. You can still file a manual report." : "GPS fix unavailable. Try again outdoors or file a manual report.");
-    };
-    if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
-    if (activeId) watch.current = navigator.geolocation.watchPosition(success, failure, options);
+    const success = (position: GeolocationPosition) => postFix(locationFrom(position, sessionRef.current?.id ?? "manual"));
+    const failure = (problem: GeolocationPositionError) => setGps(problem.code === 1 ? "permission denied" : "no fix");
+    stopTracking();
+    if (sessionRef.current && !sessionRef.current.stoppedAt) watch.current = navigator.geolocation.watchPosition(success, failure, options);
     else navigator.geolocation.getCurrentPosition(success, failure, options);
   }
 
-  async function start() {
-    setBusy(true);
+  function toggleSound(next: boolean) {
+    soundRef.current = next;
+    setSound(next);
+    if (next) unlockBeeper();
+  }
+
+  function reset() {
     setError("");
     setAnalysisMessage("");
     setAnalysisReport("");
+    setLocalCheck(null);
+  }
+
+  /** Starts a field scan; returns the session id. */
+  async function start() {
+    if (soundRef.current) unlockBeeper();
+    setBusy(true);
+    reset();
     try {
-      let assigned = deviceId.trim() || null;
-      client.current = null;
-      if (mode === "demo" && !assigned) {
-        assigned = `browser-${randomDemoId()}`;
-        client.current = demoClient("", assigned);
-        await client.current.register();
-      }
-      const { session } = await api("/api/sessions", sessionResponse, body({ mode, deviceId: assigned, cameraAllowed: mode === "live" && cameraConsent }));
+      const assigned = deviceId.trim() || null;
+      const { session } = await api("/api/sessions", sessionResponse, body({ mode: "live", deviceId: assigned, cameraAllowed: !!assigned && cameraConsent }));
       setDetail(null);
-      setLocation(null);
       rememberScan(session.id);
       sessionRef.current = session;
       setScan(session);
+      locate();
+      return session.id;
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not start the scan.");
+      return null;
     } finally {
       setBusy(false);
     }
@@ -193,13 +222,10 @@ export function Scanner() {
     stopping.current = true;
     try {
       const result = await api(`/api/sessions/${activeId}/stop`, sessionResponse, body({}));
-      const frozen = await api(`/api/sessions/${activeId}`, sessionDetail).catch(() => null);
-      if (frozen) setDetail(frozen);
       rememberScan(null);
       sessionRef.current = result.session;
       setScan(result.session);
-      if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
-      watch.current = null;
+      stopTracking();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not stop the scan.");
     } finally {
@@ -208,32 +234,29 @@ export function Scanner() {
     }
   }
 
-  function switchMode(next: Mode) {
-    if (next === mode) return;
-    setMode(next);
-    setDeviceId("");
-    setCameraConsent(false);
-    setScan(null);
-    setDetail(null);
-    setLocation(null);
-    setGps("Location permission has not been requested.");
-    setError("");
-    setAnalysisMessage("");
-    setAnalysisReport("");
-    sessionRef.current = null;
-  }
-
+  /** Photo → instant local check and beep → upload with a fresh GPS fix. Starts a scan if needed. */
   async function capture(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
-    if (!file || !activeId) return;
+    if (!file) return;
     setMediaBusy(true);
-    setError("");
-    setAnalysisMessage("");
-    setAnalysisReport("");
+    reset();
     try {
-      await uploadJpeg("", activeId, await jpeg(file), null);
-      setDetail(await api(`/api/sessions/${activeId}`, sessionDetail));
+      const { blob, local } = await jpeg(file);
+      setLocalCheck(local);
+      if (soundRef.current) beep(local.detected ? "barrier" : "clear");
+      const id = activeId ?? await start();
+      if (!id) return;
+      const takenAt = new Date().toISOString();
+      const fix = await freshFix(id);
+      if (fix) {
+        showFix(fix);
+        await api("/api/locations", locationResponse, body(fix)).catch(() => null);
+      }
+      const uploaded = await uploadJpeg("", id, blob, takenAt);
+      setDetail(await api(`/api/sessions/${id}`, sessionDetail));
+      // Straight to the server check so a confirmed barrier becomes a report without another tap.
+      await check(uploaded.id, !!fix);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not upload the image.");
     } finally {
@@ -241,73 +264,89 @@ export function Scanner() {
     }
   }
 
+  /** Server check (local AI, or the pixel check if it is unavailable); creates a pending report when it finds a barrier. */
+  async function check(captureId: string, located: boolean) {
+    setAnalysisMessage("Checking the photo on the server…");
+    setAnalysisReport("");
+    try {
+      const result = await api("/api/analyze", analyzeResponse, body({ captureId }));
+      const where = result.report?.location ? "added to the map for review" : located ? "saved for review" : "saved for review without a map position (no GPS fix)";
+      setAnalysisMessage(result.analysis.detected && result.report ? `Barrier found · ${where}.` : "No clear defect found. Nothing was reported.");
+      setAnalysisReport(result.report?.id ?? "");
+      if (result.report) reload();
+    } catch (problem) {
+      setAnalysisMessage("");
+      setError(`${problem instanceof Error ? problem.message : "Analysis failed."} The photo is saved; tap “Check again” to retry.`);
+    }
+  }
+
   async function analyze() {
     if (!detail?.capture) return;
     setMediaBusy(true);
     setError("");
-    setAnalysisMessage("");
-    setAnalysisReport("");
     try {
-      const result = await api("/api/analyze", analyzeResponse, body({ captureId: detail.capture.id }));
-      setAnalysisMessage(result.analysis.explanation);
-      setAnalysisReport(result.report?.id ?? "");
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : "Analysis failed.");
+      await check(detail.capture.id, !!detail.capture.location);
     } finally {
       setMediaBusy(false);
     }
   }
 
+  const device = detail?.device;
+  const linked = !!device && Date.now() - Date.parse(device.seenAt) < 20000;
   const sample = detail?.latest;
-  const position = mode === "demo" ? detail?.location ?? syntheticLocation("manual", new Date().toISOString(), 0) : location;
-  const linked = !!detail?.device && Date.now() - Date.parse(detail.device.seenAt) < 20000;
-  const deviceStatus = detail?.device ? `${detail.device.name} · ${linked ? "Connected" : "Heartbeat stale"}` : "No device connected";
-  const acceleration = sample?.reading.accelerationMps2;
-  const rotation = sample?.reading.angularVelocityRadS;
+  const ranked = rankByCurrentPriority(reports);
 
-  return <main className="shell page">
-    <header className="page-head"><div><p className="eyebrow"><span /> Field collection</p><h1>Scan</h1><p>Use CivicScan while stationary or walking safely.</p></div><ModeSelect value={mode} onChange={switchMode} disabled={restoring || busy || !!activeId} /></header>
+  return <main id="main" tabIndex={-1} className="shell page scan-page">
+    <header className="page-head"><div><p className="eyebrow"><span /> Street scan</p><h1>Scan a barrier</h1><p>Take a photo. CivicScan checks it on the phone, beeps, and adds it to the map.</p></div></header>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="dash-grid scan-grid">
-      <section className="panel section">
-        <div className="panel-heading flush"><span className="tile-icon"><ScanLine size={20} /></span><div><h2>Scan session</h2><p>{mode === "demo" ? "Simulated device, GPS, and measurements" : "Phone GPS and optional ESP32-CAM"}</p></div></div>
-        <label>Device ID<input value={deviceId} onChange={(event) => setDeviceId(event.target.value)} disabled={restoring || busy || !!activeId} placeholder={mode === "demo" ? "Optional · defaults to built-in simulator" : "Optional · e.g. civicscan-001"} maxLength={80} /></label>
-        {mode === "live" && deviceId.trim() && <label className="check"><input type="checkbox" checked={cameraConsent} onChange={(event) => setCameraConsent(event.target.checked)} disabled={!!activeId || busy} /> Enable event-triggered photos on the assigned device</label>}
+      <section className="panel section" aria-label="Scan">
         <div className="actions">
+          <label className={`button primary camera-button${mediaBusy ? " busy" : ""}`}><Camera size={19} /> {mediaBusy ? "Checking…" : "Take photo"}
+            <input type="file" accept="image/*" capture="environment" onChange={capture} disabled={mediaBusy || restoring} className="sr-only" />
+          </label>
+          <label className="button secondary"><ImageUp size={18} /> From gallery
+            <input type="file" accept="image/*" onChange={capture} disabled={mediaBusy || restoring} className="sr-only" />
+          </label>
           {activeId ? <button className="button secondary" type="button" disabled={busy || mediaBusy} onClick={stop}><Square size={17} /> Stop scan</button>
-            : <button className="button primary" type="button" disabled={restoring || busy} onClick={start}><Play size={18} /> {restoring ? "Restoring scan…" : busy ? "Starting…" : "Start scan"}</button>}
-          {mode === "live" && <button className="button secondary" onClick={locate} type="button"><LocateFixed size={18} /> {activeId ? "Enable GPS tracking" : "Get GPS fix"}</button>}
+            : <button className="button secondary" type="button" disabled={restoring || busy} onClick={() => void start()}><Play size={17} /> {busy ? "Starting…" : "Start scan"}</button>}
+          {!activeId && <button className="button secondary" onClick={locate} type="button"><LocateFixed size={17} /> GPS</button>}
         </div>
-        <p role="status" className="inline"><Radio size={17} /> {activeId ? "Scan active" : scan ? "Scan ended" : "Ready to scan"}</p>
-        {scan && <p className="small break">Session {scan.id}</p>}
-        <dl className="details-grid">
-          <div><dt>Device</dt><dd>{deviceStatus}</dd></div>
-          <div><dt>GPS</dt><dd>{mode === "live" ? gps : detail?.location ? `Simulated fix · ±${fmt(detail.location.accuracyM)} m` : "Waiting for simulated fix"}</dd></div>
-          <div><dt>Distance sensor</dt><dd>{detail?.device?.capabilities?.distance ? "Available" : "Unavailable"}</dd></div>
-          <div><dt>Motion sensor</dt><dd>{detail?.device?.capabilities?.motion ? "Available" : "Unavailable"}</dd></div>
-          <div><dt>Device camera</dt><dd>{detail?.device?.capabilities?.camera ? "Available" : "Unavailable"}</dd></div>
-          <div><dt>Matched GPS</dt><dd>{sample?.location ? `±${fmt(sample.location.sample.accuracyM)} m · ${sample.location.deltaMs} ms apart` : "Unresolved"}</dd></div>
-        </dl>
-      </section>
-      <section className="panel section">
-        <div className="panel-heading flush"><span className="tile-icon"><Activity size={20} /></span><div><h2>Latest evidence</h2><p>{mode === "demo" ? "Synthetic sensor stream" : "Experimental measurements"}</p></div></div>
-        <dl className="details-grid">
-          <div><dt>Distance</dt><dd>{sample?.reading.distanceMm == null ? "Unavailable" : `${fmt(sample.reading.distanceMm)} mm`}</dd></div>
-          <div><dt>Acceleration x/y/z</dt><dd>{acceleration ? `${fmt(acceleration.x, 2)} / ${fmt(acceleration.y, 2)} / ${fmt(acceleration.z, 2)} m/s²` : "Unavailable"}</dd></div>
-          <div><dt>Rotation x/y/z</dt><dd>{rotation ? `${fmt(rotation.x, 2)} / ${fmt(rotation.y, 2)} / ${fmt(rotation.z, 2)} rad/s` : "Unavailable"}</dd></div>
-          <div><dt>Candidate detection</dt><dd>{detail?.candidate ? `Deviation flagged · reading ${detail.candidate.reading.sequence}` : "No recent candidate"}</dd></div>
-        </dl>
-        {detail?.capture ? <div className="evidence">
+        <p className="status-line" role="status">
+          <span className={`dot${activeId ? " on" : ""}`} aria-hidden="true" />{activeId ? "Scanning" : "Ready"}
+          {gps && <> · GPS {gps}</>}
+          {device && <> · {device.name} {linked ? "connected" : "offline"}</>}
+        </p>
+        <label className="check"><input type="checkbox" checked={sound} onChange={(event) => toggleSound(event.target.checked)} /> <Volume2 size={17} aria-hidden="true" /> Beep on possible barrier</label>
+        <p className="small">Photograph the surface only. Keep faces and plates out of frame. A gallery photo is placed at your current GPS position, not where it was taken.</p>
+
+        {detail?.capture && <div className="evidence">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img alt={mode === "demo" ? "Synthetic surface evidence" : "Latest infrastructure evidence"} src={`/api/captures/${detail.capture.id}`} />
-        </div> : <p className="inline muted"><Camera size={18} /> No image captured</p>}
-        {mode === "live" && !!activeId && <label className="file-label">Photograph infrastructure only. Keep faces and license plates out of the frame.
-          <input type="file" accept="image/*" capture="environment" onChange={capture} disabled={mediaBusy} />
-        </label>}
-        {mode === "live" && detail?.capture && <div><p className="small">Sending this image for analysis shares it with the configured AI provider.</p><button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Send for analysis</button></div>}
-        {analysisMessage && <p role="status">{analysisMessage} {analysisReport && <Link href={`/reports?mode=${mode}&id=${analysisReport}`}>Review report</Link>}</p>}
+          <img alt="Latest photo of the surface" src={`/api/captures/${detail.capture.id}`} />
+        </div>}
+        {localCheck && <p role="status" className={`check-result${localCheck.detected ? " hit" : ""}`}><strong>{localCheck.detected ? "Possible barrier" : "No clear defect"}</strong> <small>{heuristicLabel}, verify on site · confidence {fmt(localCheck.confidence * 100, 0)}%</small></p>}
+        {detail?.capture && <button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Check again</button>}
+        {analysisMessage && <p role="status">{analysisMessage} {analysisReport && <Link href={`/reports?id=${analysisReport}`}>Open report</Link>}</p>}
+
+        <details className="hardware">
+          <summary className="inline"><Cpu size={16} aria-hidden="true" /> ESP32-CAM (optional)</summary>
+          <label>Device ID<input value={deviceId} onChange={(event) => setDeviceId(event.target.value)} disabled={busy || !!activeId} placeholder="e.g. civicscan-001" maxLength={80} /></label>
+          {deviceId.trim() && <label className="check"><input type="checkbox" checked={cameraConsent} onChange={(event) => setCameraConsent(event.target.checked)} disabled={!!activeId || busy} /> Allow event-triggered device photos</label>}
+          {device && <dl className="details-grid">
+            <div><dt>Distance</dt><dd>{sample?.reading.distanceMm == null ? "—" : `${fmt(sample.reading.distanceMm)} mm`}</dd></div>
+            <div><dt>Candidate</dt><dd>{detail?.candidate ? `Reading ${detail.candidate.reading.sequence}` : "—"}</dd></div>
+          </dl>}
+        </details>
+      </section>
+
+      <section className="panel queue" aria-labelledby="scan-reports-title">
+        <div className="panel-heading"><span className="tile-icon"><ListOrdered size={19} /></span><div><h2 id="scan-reports-title">Reports</h2><p>{loading ? "Loading…" : `${reports.length} · highest priority first`}</p></div></div>
+        {ranked.length ? <ul className="report-list">{ranked.map((r) => <li key={r.id}><Link className="report-row" href={`/reports?id=${r.id}`}>
+          <SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} · {categoryLabel[r.category]}{r.id === analysisReport ? " · new" : ""}</small><SyntheticTag report={r} /></span>
+          <b title={priorityText(currentPriority(r))}><span className="sr-only">Priority </span>{currentPriority(r)}<span className="sr-only"> out of 100</span></b></Link></li>)}</ul>
+          : !loading && <p className="empty">No reports yet.</p>}
       </section>
     </div>
-    <ManualReport key={mode} mode={mode} sessionId={scan?.id ?? null} captureId={detail?.capture?.id ?? null} location={position && { latitude: position.latitude, longitude: position.longitude, accuracyM: position.accuracyM }} />
+    <ManualReport sessionId={activeId} captureId={detail?.capture?.id ?? null} location={location && { latitude: location.latitude, longitude: location.longitude, accuracyM: location.accuracyM }} onSaved={() => reload()} />
   </main>;
 }
