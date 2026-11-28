@@ -15,6 +15,7 @@ Local base URL is `http://localhost:3000`. Requests use JSON except JPEG upload.
 | POST `/api/locations` | `{sessionId,timestamp,latitude,longitude,accuracyM}` | `{location}` (201) |
 | POST `/api/captures` | Multipart fields below | `{capture}` (201) |
 | GET `/api/captures/:id` | Capture ID | JPEG bytes |
+| GET `/api/health/ai` | — | `{status:"ok",provider,model}` when the configured live model is reachable |
 | POST `/api/analyze` | `{captureId}` | `{analysis,report}` (201 for new report; report may be null) |
 | GET `/api/reports?mode=demo\|live` | Mode, defaults to demo | `{reports}` |
 | POST `/api/reports` | `{mode,title,description,category,severity,assumptions,location?,sessionId?,captureId?}` | `{report}` (201) |
@@ -63,3 +64,7 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"status":"reviewed"}
 curl -fsS "$BASE/api/reports/$RID"
 curl -fsS -X POST "$BASE/api/sessions/$SID/stop"
 ```
+
+## Live AI readiness
+
+`GET /api/health/ai` checks model availability without inference. `GET /api/health` retains its existing app-only health response. A disabled provider or invalid configuration returns 503 `analysis_unconfigured`. Connection and service failures return 503 `analysis_unavailable`, and a missing model returns 503 `analysis_model_unavailable`. A timeout returns 504 `analysis_timeout`. Invalid provider output returns 502 `analysis_invalid_response`. Other provider request errors return 502 `analysis_failed`. Demo analysis remains available independently. See [Local AI setup](LOCAL_AI.md).

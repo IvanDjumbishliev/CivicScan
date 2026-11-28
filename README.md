@@ -49,6 +49,7 @@ Use the phone while stationary or walking safely. Browser GPS requires HTTPS or 
 
 For optional hosting, run `npm run build && npm start` on a persistent Node host behind an HTTPS reverse proxy, mount a writable local volume, and point `CIVICSCAN_DB_PATH` at it. Restrict access to the team through a private network or proxy access controls. Phone/report routes have no user accounts. Do not store the SQLite file on an ephemeral serverless filesystem. Keep live images free of faces and plates and clear unneeded field data according to team policy.
 
+- [Local AI setup and Ollama smoke test](docs/LOCAL_AI.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [REST API](docs/API.md)
 - [Hardware and wiring](docs/HARDWARE.md)
