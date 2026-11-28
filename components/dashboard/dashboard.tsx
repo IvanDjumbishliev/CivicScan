@@ -11,6 +11,8 @@ import { ReportDetails } from "@/components/ui/report-details";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
 import { useReports } from "@/components/ui/use-reports";
 import { useStreetProjects } from "@/components/ui/use-projects";
+import { useStreetContext } from "@/components/ui/use-street-context";
+import { DataSourcesPanel, ReportStreetContext } from "@/components/projects/data-sources";
 import { ProjectLayerToggle, ProjectPanel, ReportStreetProjects } from "@/components/projects/project-panel";
 import { reviewFlags, type PublicProject, type ReportPoint } from "@/lib/impact/projects";
 import { SeverityIcon, SeverityLegend, priorityText, severityLabel, statusLabel } from "@/components/ui/severity";
@@ -29,6 +31,7 @@ export function Dashboard() {
   // Street lookups use every located report in this mode, not only the filtered ones, so filtering does not refetch.
   const points = useMemo<ReportPoint[]>(() => reports.flatMap((r) => r.location ? [{ id: r.id, latitude: r.location.latitude, longitude: r.location.longitude }] : []), [reports]);
   const projectState = useStreetProjects(points, showProjects);
+  const contextState = useStreetContext(points);
   const loaded = projectState.status === "ready" ? projectState.data.projects : noProjects;
   // Stable reference: a new empty array each render would rebuild markers and refit the map on every selection.
   const projects = useMemo(() => showProjects ? loaded : noProjects, [showProjects, loaded]);
@@ -60,7 +63,8 @@ export function Dashboard() {
       </section>
     </div>
     {showProjects && <ProjectPanel state={projectState} flags={flags} selected={selectedProject} onSelect={setSelectedProject} />}
-    {focused && <section id="selected-barrier" className="panel section" aria-label="Selected barrier details"><ReportDetails report={focused} />{focused.location && <ReportStreetProjects state={projectState} reportId={focused.id} flags={flags} onEnable={() => setShowProjects(true)} />}<Link className="button secondary" href={`/reports?mode=${mode}&id=${focused.id}`}>Review report</Link></section>}
+    {focused && <section id="selected-barrier" className="panel section" aria-label="Selected barrier details"><ReportDetails report={focused} />{focused.location && <ReportStreetContext state={contextState} reportId={focused.id} />}{focused.location && <ReportStreetProjects state={projectState} reportId={focused.id} flags={flags} onEnable={() => setShowProjects(true)} />}<Link className="button secondary" href={`/reports?mode=${mode}&id=${focused.id}`}>Review report</Link></section>}
+    {!loading && !!reports.length && <DataSourcesPanel projects={projectState} context={contextState} located={points.length} total={reports.length} />}
     {!loading && !error && !reports.length && <section className="panel section"><p>{mode === "demo" ? "No demo reports yet. Run npm run seed:demo to load the synthetic Burgas reports, or start a demo scan." : "No live barrier reports yet. Start a street scan or report a barrier you can see."}</p><Link className="button primary" href={`/scan?mode=${mode}`}><ScanLine size={18} /> Report a barrier</Link></section>}
   </main>;
 }
