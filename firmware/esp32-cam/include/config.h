@@ -21,5 +21,5 @@ namespace Config
     constexpr int candidateDeviationMm = 45;
     constexpr size_t bufferSize = 32;
     constexpr size_t batchSize = 16;
-    constexpr size_t maxJpeg = 70000;
+    constexpr size_t maxJpeg = 200000;
 }

@@ -23,8 +23,9 @@ bool Camera::begin() {
   config.ledc_timer = LEDC_TIMER_0;
   config.ledc_channel = LEDC_CHANNEL_0;
   config.pixel_format = PIXFORMAT_JPEG;
-  config.frame_size = FRAMESIZE_QVGA;
-  config.jpeg_quality = 15;
+  // SVGA (800x600) needs PSRAM. Without it, fall back to a frame that fits internal RAM.
+  config.frame_size = psramFound() ? FRAMESIZE_SVGA : FRAMESIZE_QVGA;
+  config.jpeg_quality = psramFound() ? 12 : 15;  // lower number means less compression
   config.fb_count = 1;
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
