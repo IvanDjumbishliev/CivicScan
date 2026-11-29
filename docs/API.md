@@ -8,7 +8,7 @@ Local base URL is `http://localhost:3000`. Requests use JSON except JPEG upload.
 | POST `/api/devices/register` | `{id,name,mode}` | `{device}` (201 new, 200 existing) |
 | POST `/api/devices/heartbeat` | `{deviceId,uptimeMs,capabilities:{distance,motion,camera}}` | `{device}` |
 | GET `/api/devices/active-session?deviceId=ID` | Device ID | `{session}` with null when idle |
-| GET `/api/devices/alert?deviceId=ID` | Device ID | `{hole}`: true if a pothole was found in a photo from this device's active session within the last 8 s |
+| GET `/api/devices/alert?deviceId=ID` | Device ID | `{hole}`: true if, within the last 8 s, the quick YOLO-only check (about 5 s after upload) or a full-check pothole report found a pothole in a photo from this device's active session |
 | POST `/api/sessions` | `{mode,deviceId?,cameraAllowed?}` | `{session}` (201). Device assignment and device camera are optional. Starting a scan for a device that already has one stops the old scan |
 | GET `/api/sessions/:id` | Session ID | `{session,device,latest,candidate,capture,location}`; nullable evidence |
 | POST `/api/sessions/:id/stop` | Session ID | `{session}`; retry returns the original stop time |

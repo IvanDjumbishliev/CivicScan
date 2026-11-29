@@ -6,10 +6,11 @@ import { detectCandidate } from "@/lib/sensors/candidate";
 import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact";
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
+import { detectWithYolo, summarizeYolo, yoloConfig } from "@/lib/analysis/yolo";
 import type { TactileSighting } from "@/lib/analysis/tactile";
 import { tactileMap } from "@/lib/analysis/tactile-route";
 import { HttpError, json, readBody, reply, required, requireDevice, requireSameOrigin } from "./http";
-import { fifoQueue, photoFingerprint, similarityGate } from "./auto-check";
+import { fifoQueue, latestOnlyQueue, photoFingerprint, similarityGate } from "./auto-check";
 
 function ensureActive(session: contract.ScanSession) {
   if (session.stoppedAt) throw new HttpError(409, "session_stopped", "The scan session has ended");
@@ -24,6 +25,15 @@ function reportLocation(capture: contract.ImageCapture | null) {
 // How recently a pothole report must have been created to still sound the device's alert; a
 // little longer than the device's own poll interval, so a single poll reliably catches it.
 const holeAlertWindowMs = 8000;
+/**
+ * First, fast phase for the device buzzer: a YOLO-only check (~5 s) on each distinct device photo raises the
+ * session's alert as soon as it sees a pothole, instead of after the full YOLO + Ollama check (1-2 min on a
+ * CPU). The pixel heuristic was not used: it fired on 81% of real ESP32 corridor photos. Reports still come
+ * only from the full check.
+ */
+const quickAlerts = new Map<string, number>();
+/** Device photos whose quick check raised an alert; a near-duplicate of one keeps the alert going. */
+const alertedPhotos = new Set<string>();
 
 export const commands = {
   health: () => reply({ status: "ok", schemaVersion: 1 }),
@@ -71,7 +81,7 @@ export const commands = {
     const session = activeSession(db, deviceId);
     if (!session) return reply({ hole: false });
     const cutoff = Date.now() - holeAlertWindowMs;
-    const hole = db.list("report", session.mode).some((report) =>
+    const hole = (quickAlerts.get(session.id) ?? 0) >= cutoff || db.list("report", session.mode).some((report) =>
       report.sessionId === session.id && report.evidence?.image.category === "pothole" && Date.parse(report.createdAt) >= cutoff);
     return reply({ hole });
   },
@@ -322,17 +332,40 @@ const autoChecks = fifoQueue(async (captureId) => {
 });
 const photoGate = similarityGate();
 
+/** YOLO-only check of one device photo; a pothole >= 0.5 raises the buzzer alert for the scan. Off without CIVICSCAN_YOLO_URL. */
+export async function quickCheckDevicePhoto(captureId: string, sessionId: string, fetcher: typeof fetch = fetch) {
+  const config = yoloConfig();
+  if (!config) return false;
+  const { default: sharp } = await import("sharp");
+  const jpeg = await sharp(await storedPhoto(repository(), captureId)).resize({ width: 640, height: 640, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+  const startedAt = Date.now();
+  const { pothole } = summarizeYolo(await detectWithYolo(new Uint8Array(jpeg), config, fetcher));
+  if (!pothole) return false;
+  quickAlerts.set(sessionId, Date.now());
+  alertedPhotos.add(captureId);
+  console.info(`[quick-check] ${captureId}: YOLO pothole ${pothole.confidence.toFixed(2)} after ${Date.now() - startedAt} ms, buzzer alert raised`);
+  return true;
+}
+
+/** Only the newest waiting photo gets a quick check: a buzz for a photo taken a minute ago is useless. */
+const quickChecks = latestOnlyQueue(async (item) => {
+  const [captureId, sessionId] = item.split("|");
+  await quickCheckDevicePhoto(captureId, sessionId);
+}, (item, problem) => console.warn(`[quick-check] ${item.split("|")[0]} failed: ${problem instanceof Error ? problem.message : String(problem)}`));
+
 /** Every distinct device photo is checked in order; a near-duplicate of the last checked one is skipped (and logged). */
 async function queueDevicePhoto(captureId: string, sessionId: string) {
   try {
     const decision = photoGate.decide(sessionId, captureId, await photoFingerprint(required(repository().image(captureId), "JPEG")));
     if (!decision.check) {
+      if (decision.sameAs && alertedPhotos.has(decision.sameAs)) quickAlerts.set(sessionId, Date.now());
       console.info(`[auto-check] ${captureId}: skipped, nearly the same as ${decision.sameAs} (difference ${decision.distance}/64)`);
       return;
     }
   } catch (problem) {
     console.warn(`[auto-check] ${captureId}: could not compare with the previous photo (${problem instanceof Error ? problem.message : String(problem)}); checking it anyway`);
   }
+  quickChecks.push(`${captureId}|${sessionId}`);
   const waiting = autoChecks.push(captureId);
   console.info(`[auto-check] ${captureId}: queued, ${waiting} waiting`);
 }
