@@ -9,7 +9,7 @@ import { nearbyReport } from "@/lib/analysis/fusion";
 import type { TactileSighting } from "@/lib/analysis/tactile";
 import { tactileMap } from "@/lib/analysis/tactile-route";
 import { HttpError, json, readBody, reply, required, requireDevice, requireSameOrigin } from "./http";
-import { latestOnlyQueue } from "./auto-check";
+import { fifoQueue, photoFingerprint, similarityGate } from "./auto-check";
 
 function ensureActive(session: contract.ScanSession) {
   if (session.stoppedAt) throw new HttpError(409, "session_stopped", "The scan session has ended");
@@ -186,7 +186,7 @@ export const commands = {
       return { capture: locateCapture(db, capture), autoCheck: session.mode === "live" && !!input.deviceId };
     });
     // Device photos are checked on the server without a tap: the wearer should not have to use the phone.
-    if (autoCheck) autoChecks.push(capture.id);
+    if (autoCheck) void queueDevicePhoto(capture.id, capture.sessionId);
     return reply({ capture }, 201);
   },
 
@@ -313,10 +313,28 @@ function saveTactileSighting(captureId: string, stored: Omit<contract.ImageCaptu
   db.save("tactile", captureId, session.mode, sighting);
 }
 
-/** Device photos can arrive every few seconds while one check takes ~6 s, so only the newest waiting photo is checked next. */
-const autoChecks = latestOnlyQueue(async (captureId) => {
+/** Device photos arrive every ~3 s; each distinct photo is checked in arrival order (see queueDevicePhoto). */
+const autoChecks = fifoQueue(async (captureId) => {
   const { analysis, report, created } = await analyzeCapture(captureId);
   console.info(`[auto-check] ${captureId}: ${analysis.detected ? analysis.category : "nothing found"}${report ? created ? `, new report ${report.id}` : `, same as report ${report.id}` : ""}`);
-}, (captureId, problem) => console.warn(`[auto-check] ${captureId} failed: ${problem instanceof Error ? problem.message : String(problem)}`));
+}, (captureId, problem) => console.warn(`[auto-check] ${captureId} failed: ${problem instanceof Error ? problem.message : String(problem)}`), {
+  onDrop: (captureId) => console.warn(`[auto-check] ${captureId}: dropped, more than 300 photos waiting`),
+});
+const photoGate = similarityGate();
+
+/** Every distinct device photo is checked in order; a near-duplicate of the last checked one is skipped (and logged). */
+async function queueDevicePhoto(captureId: string, sessionId: string) {
+  try {
+    const decision = photoGate.decide(sessionId, captureId, await photoFingerprint(required(repository().image(captureId), "JPEG")));
+    if (!decision.check) {
+      console.info(`[auto-check] ${captureId}: skipped, nearly the same as ${decision.sameAs} (difference ${decision.distance}/64)`);
+      return;
+    }
+  } catch (problem) {
+    console.warn(`[auto-check] ${captureId}: could not compare with the previous photo (${problem instanceof Error ? problem.message : String(problem)}); checking it anyway`);
+  }
+  const waiting = autoChecks.push(captureId);
+  console.info(`[auto-check] ${captureId}: queued, ${waiting} waiting`);
+}
 
 export const routeId = z.object({ id: contract.id });
