@@ -17,11 +17,11 @@ import { currentPriority, defaultPriorityConfig, highPriorityThreshold, rankByCu
 
 const noProjects: PublicProject[] = [];
 
-export function Dashboard() {
+export function Dashboard({ publicDemo = false }: { publicDemo?: boolean } = {}) {
   const [selected, setSelected] = useState<string>();
   const [categoryFilter, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
-  const { reports, loading, error } = useAllReports();
+  const { reports, loading, error } = useAllReports(publicDemo);
   const [showProjects, setShowProjects] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>();
   // Street lookups use every located report in this mode, not only the filtered ones, so filtering does not refetch.
@@ -36,7 +36,7 @@ export function Dashboard() {
   const focused = reports.find((r) => r.id === selected);
   const summary = useMemo(() => summarizeReports(reports), [reports]);
   return <main id="main" tabIndex={-1} className="shell page dashboard">
-    <header className="page-head"><div><p className="eyebrow"><span /> Pedestrian accessibility</p><h1>Barrier dashboard</h1><p>Burgas · seeded demo reports and new field reports</p></div></header>
+    <header className="page-head"><div><p className="eyebrow"><span /> Pedestrian accessibility</p><h1>Barrier dashboard</h1><p>{publicDemo ? "Burgas · Synthetic demo reports" : "Burgas · seeded demo reports and new field reports"}</p></div></header>
     {error && <p role="alert" className="error">{error}</p>}
     <section className="metrics" aria-label="Report totals">
       <article className="panel metric"><span className="tile-icon"><MapPin size={20} /></span><p>Open barriers</p><strong>{loading ? "—" : summary.open} <small>{loading ? "" : `of ${summary.total}`}</small></strong></article>
@@ -49,7 +49,7 @@ export function Dashboard() {
         <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} describedBy="map-help"
           projects={projects} selectedProject={selectedProject ?? projects[0]?.id} onSelectProject={setSelectedProject} />
         <div className="map-controls"><SeverityLegend /><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectState.status === "ready" ? projectState.data.projects.length : undefined} /></div>
-        {focused ? <ReportCard key={focused.id} report={focused} reports={reports} state={projectState} flags={flags} onClose={() => setSelected(undefined)} />
+        {focused ? <ReportCard key={focused.id} report={focused} reports={reports} state={projectState} flags={flags} publicDemo={publicDemo} onClose={() => setSelected(undefined)} />
           : !loading && reports.length > 0 && <p className="map-hint">Click a marker for details.</p>}
       </section>
       <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Accessibility {percent(defaultPriorityConfig.accessibility)} · Severity {percent(defaultPriorityConfig.severity)} · Disruption {percent(defaultPriorityConfig.time)}</p></div></div>
@@ -59,7 +59,7 @@ export function Dashboard() {
         {loading ? <p className="empty" role="status">Loading reports…</p> : filtered.length ? <ul className="report-list">{filtered.map((r) => <li key={r.id}><button type="button" aria-pressed={focused?.id === r.id} aria-controls="selected-barrier" onClick={() => setSelected(r.id)}><SeverityIcon level={r.severity.level} /><span><strong>{r.title}</strong><small>{severityLabel[r.severity.level]} · {categoryLabel[r.category]} · {statusLabel[r.status]}</small><SyntheticTag report={r} /></span><b title={priorityText(currentPriority(r))}><span className="sr-only">Priority </span>{currentPriority(r)}<span className="sr-only"> out of 100</span></b></button></li>)}</ul> : <p className="empty">No matches. Clear a filter.</p>}
       </section>
     </div>
-    {showProjects && <ProjectPanel state={projectState} flags={flags} selected={selectedProject} onSelect={setSelectedProject} />}
-    {!loading && !error && !reports.length && <section className="panel section"><p>No reports yet. Run npm run seed:demo or scan a barrier.</p><Link className="button primary" href="/scan"><ScanLine size={18} /> Report a barrier</Link></section>}
+    {showProjects && <ProjectPanel state={projectState} flags={flags} publicDemo={publicDemo} selected={selectedProject} onSelect={setSelectedProject} />}
+    {!publicDemo && !loading && !error && !reports.length && <section className="panel section"><p>No reports yet. Run npm run seed:demo or scan a barrier.</p><Link className="button primary" href="/scan"><ScanLine size={18} /> Report a barrier</Link></section>}
   </main>;
 }

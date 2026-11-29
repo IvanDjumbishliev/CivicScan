@@ -32,7 +32,7 @@ const newestFirst = (a: InfrastructureReport, b: InfrastructureReport) => b.crea
  * Seeded demo reports and field reports in one list. Storage keeps the two modes apart and every demo
  * report keeps its "Synthetic demo" label; only the view is combined. `reload()` picks up new reports.
  */
-export function useAllReports() {
+export function useAllReports(publicDemo = false) {
   const [reports, setReports] = useState<InfrastructureReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -40,7 +40,7 @@ export function useAllReports() {
   useEffect(() => {
     const controller = new AbortController();
     const load = (mode: Mode) => api(`/api/reports?mode=${mode}`, reportsResponse, { signal: controller.signal }).then((result) => result.reports);
-    Promise.allSettled([load("demo"), load("live")]).then((results) => {
+    Promise.allSettled(publicDemo ? [load("demo")] : [load("demo"), load("live")]).then((results) => {
       if (controller.signal.aborted) return;
       const ok = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
       const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -49,6 +49,6 @@ export function useAllReports() {
       setLoading(false);
     });
     return () => controller.abort();
-  }, [version]);
+  }, [publicDemo, version]);
   return { reports, setReports, loading, error, reload: () => setVersion((value) => value + 1) };
 }

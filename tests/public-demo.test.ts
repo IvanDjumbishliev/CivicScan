@@ -1,0 +1,134 @@
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { GET as health } from "@/app/api/health/route";
+import { POST as analyze } from "@/app/api/analyze/route";
+import { POST as upload } from "@/app/api/captures/route";
+import { GET as capture } from "@/app/api/captures/[id]/route";
+import { GET as activeSession } from "@/app/api/devices/active-session/route";
+import { POST as heartbeat } from "@/app/api/devices/heartbeat/route";
+import { POST as register } from "@/app/api/devices/register/route";
+import { POST as uploadLocation } from "@/app/api/locations/route";
+import { GET as projects } from "@/app/api/projects/route";
+import { GET as reports, POST as addReport } from "@/app/api/reports/route";
+import { GET as report, PATCH as editReport } from "@/app/api/reports/[id]/route";
+import { POST as createSession } from "@/app/api/sessions/route";
+import { GET as session } from "@/app/api/sessions/[id]/route";
+import { POST as stopSession } from "@/app/api/sessions/[id]/stop/route";
+import { GET as streetContext } from "@/app/api/street-context/route";
+import { POST as telemetry } from "@/app/api/telemetry/route";
+import { repository } from "@/lib/database";
+import { projectsResponse } from "@/lib/impact/projects";
+import { publicDemoReports, seedDemo } from "@/lib/public-demo/reports";
+
+vi.mock("@/lib/database", async (importOriginal) => {
+  const database = await importOriginal<typeof import("@/lib/database")>();
+  const memory = database.openRepository(":memory:");
+  return { ...database, repository: () => memory };
+});
+
+const db = repository();
+const publicId = "public-burgas-003";
+const privateId = "private-record";
+const timestamp = "2026-11-28T12:00:00.000Z";
+const privateText = "Private field notes";
+const privateLocation = { latitude: 42.987654, longitude: 27.123456, accuracyM: 2 };
+const request = (path: string, method = "GET") => new Request(`http://localhost${path}`, { method });
+const context = (id: string) => ({ params: Promise.resolve({ id }) });
+
+beforeAll(() => {
+  seedDemo(db, false);
+  seedDemo(db, true);
+  const fixture = publicDemoReports(db).find(({ id }) => id === publicId)!;
+  db.save("report", privateId, "live", { ...fixture, id: privateId, title: privateText, mode: "live", source: "manual", location: privateLocation });
+  db.save("report", "unreviewed-demo", "demo", { ...fixture, id: "unreviewed-demo", title: privateText, location: privateLocation });
+  db.save("report", publicId, "public-demo", { ...fixture, title: privateText, location: privateLocation, captureId: "private-capture" });
+  db.save("session", "private-session", "", { id: "private-session", mode: "live", deviceId: null, cameraAllowed: false, startedAt: timestamp, stoppedAt: null });
+  db.save("location", "private-location", "private-session", { ...privateLocation, timestamp, sessionId: "private-session" });
+  db.saveImage("private-capture", Uint8Array.of(255, 216, 255, 217));
+});
+
+beforeEach(() => {
+  vi.stubEnv("CIVICSCAN_PUBLIC_DEMO", "true");
+  vi.stubEnv("RAILWAY_ENVIRONMENT_ID", undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it("allows only canonical synthetic reports and no attached evidence even if the database contains private data", async () => {
+  const response = await reports(request("/api/reports?mode=demo"));
+  expect(response.status).toBe(200);
+  const { reports: items } = await response.json();
+  expect(items).toHaveLength(6);
+  expect(items.every((item: { mode: string; source: string; captureId: string | null }) => item.mode === "demo" && item.source === "synthetic" && item.captureId === null)).toBe(true);
+  const detail = await (await report(request("/api/reports/" + publicId), context(publicId))).json();
+  expect(detail.report).toMatchObject({ title: "Broken paving on Aleksandrovska", location: { latitude: 42.4992, longitude: 27.4715 }, captureId: null, evidence: null });
+  for (const id of [privateId, "unreviewed-demo", "burgas-003"]) {
+    expect((await report(request("/api/reports/" + id), context(id))).status).toBe(404);
+  }
+  expect((await reports(request("/api/reports?mode=live"))).status).toBe(403);
+  expect((await health()).status).toBe(200);
+});
+
+it("rejects all public mutations before parsing input and blocks session and JPEG access", async () => {
+  const attempts = [
+    analyze(request("/api/analyze", "POST")), upload(request("/api/captures", "POST")),
+    capture(request("/api/captures/private-capture"), context("private-capture")),
+    activeSession(request("/api/devices/active-session?deviceId=dev")),
+    register(request("/api/devices/register", "POST")), heartbeat(request("/api/devices/heartbeat", "POST")),
+    uploadLocation(request("/api/locations", "POST")), telemetry(request("/api/telemetry", "POST")),
+    addReport(request("/api/reports", "POST")),
+    editReport(request("/api/reports/" + publicId, "PATCH"), context(publicId)),
+    createSession(request("/api/sessions", "POST")),
+    session(request("/api/sessions/private-session"), context("private-session")),
+    stopSession(request("/api/sessions/private-session/stop", "POST"), context("private-session")),
+  ];
+  for (const response of await Promise.all(attempts)) {
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ error: { code: "public_demo_read_only" } });
+  }
+  expect(db.get("session", "private-session")?.stoppedAt).toBeNull();
+});
+
+it("supplies labeled procurement only for fixture IDs and ignores caller-supplied GPS", async () => {
+  const fetch = vi.fn().mockRejectedValue(new Error("No lookup expected"));
+  vi.stubGlobal("fetch", fetch);
+  const query = `?near=${publicId}:1.25,2.75&near=${privateId}:42.987654,27.123456`;
+  const response = projectsResponse.parse(await (await projects(request("/api/projects" + query))).json());
+  expect(response).toMatchObject({
+    status: "ready",
+    source: { name: "Synthetic procurement examples" },
+    streets: [{ reportId: publicId }],
+    projects: [{ title: expect.stringContaining("Synthetic example"), matchedReportIds: [publicId], location: { latitude: 42.4992, longitude: 27.4715 } }],
+  });
+  const nearbyResponse = await streetContext(request("/api/street-context?near=private-record:42.987654,27.123456"));
+  expect(nearbyResponse.status).toBe(202);
+  expect(await nearbyResponse.json()).toMatchObject({ status: "pending" });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("seeds idempotently under a separate scope", () => {
+  const before = db.list("report");
+  seedDemo(db, true);
+  seedDemo(db, true);
+  seedDemo(db, false);
+  expect(db.list("report")).toEqual(before);
+  expect(db.list("report", "public-demo")).toHaveLength(6);
+  expect(db.list("report", "live")).toHaveLength(1);
+});
+
+it("keeps Railway read-only when the explicit switch is missing", async () => {
+  vi.stubEnv("CIVICSCAN_PUBLIC_DEMO", undefined);
+  vi.stubEnv("RAILWAY_ENVIRONMENT_ID", "railway-test");
+  expect((await createSession(request("/api/sessions", "POST"))).status).toBe(403);
+});
+
+it("keeps private local GPS, capture reads and live reports accessible as before", async () => {
+  vi.stubEnv("CIVICSCAN_PUBLIC_DEMO", "false");
+  const res = await reports(request("/api/reports?mode=live"));
+  expect(await res.json()).toMatchObject({ reports: [{ id: privateId, title: privateText }] });
+  const data = await (await session(request("/api/sessions/private-session"), context("private-session"))).json();
+  expect(data).toMatchObject({ location: privateLocation });
+  expect((await capture(request("/api/captures/private-capture"), context("private-capture"))).status).toBe(200);
+});

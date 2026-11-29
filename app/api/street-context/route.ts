@@ -1,6 +1,11 @@
 import { parseNear } from "@/lib/impact/projects";
 import { streetContext } from "@/lib/impact/osm-context/service";
 
+import { publicDemoEnabled } from "@/lib/public-demo/mode";
+import { publicDemoPoints } from "@/lib/public-demo/procurement";
+import { covers, osmSnapshot, summarizeContext } from "@/lib/impact/street-context";
+import bundled from "@/lib/impact/osm-context/burgas-snapshot.json";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -12,6 +17,13 @@ export const dynamic = "force-dynamic";
  * Owned by Frontend (lib/impact/osm-context); this handler only wires the request.
  */
 export async function GET(request: Request) {
+  if (publicDemoEnabled()) {
+    const snapshot = osmSnapshot.parse(bundled);
+    const points = publicDemoPoints(request).filter((point) => covers(snapshot.bbox, [point]));
+    const body = points.length ? summarizeContext(points, snapshot, "snapshot", false)
+      : { status: "pending", message: "No bundled street context for these demo reports." };
+    return Response.json(body, { status: points.length ? 200 : 202, headers: { "Cache-Control": "no-store" } });
+  }
   const body = await streetContext().lookup(parseNear(new URL(request.url).searchParams.getAll("near")));
   return Response.json(body, { status: body.status === "ready" ? 200 : 202, headers: { "Cache-Control": "no-store" } });
 }

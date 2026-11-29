@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { publicDemoEnabled } from "@/lib/public-demo/mode";
 
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -47,10 +48,15 @@ export async function json<T>(request: Request, schema: z.ZodType<T>) {
   catch { throw new HttpError(400, "invalid_json", "Expected a JSON request body"); }
   return schema.parse(value);
 }
-export async function serve(work: () => Response | Promise<Response>) {
-  try { return await work(); }
+export async function serve(work: () => Response | Promise<Response>, { publicRead = false } = {}) {
+  try {
+    if (!publicRead && publicDemoEnabled()) {
+      throw new HttpError(403, "public_demo_read_only", "This operation is unavailable in the read-only public demo.");
+    }
+    return await work();
+  }
   catch (error) {
-    if (error instanceof HttpError) return Response.json({ error: { code: error.code, message: error.message } }, { status: error.status });
+    if (error instanceof HttpError) return Response.json({ error: { code: error.code, message: error.message } }, { status: error.status, headers: { "Cache-Control": "no-store" } });
     if (error instanceof z.ZodError) return Response.json({ error: { code: "validation", message: "Request failed validation", issues: error.issues.map(({ path, message }) => ({ path: path.join("."), message })) } }, { status: 400 });
     console.error(error);
     return Response.json({ error: { code: "internal", message: "Unexpected service error" } }, { status: 500 });

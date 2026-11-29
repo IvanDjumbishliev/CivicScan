@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function GET(request: Request) {
-  return serve(() => commands.reports(request));
+  return serve(() => commands.reports(request), { publicRead: true });
 }
 
 export function POST(request: Request) {

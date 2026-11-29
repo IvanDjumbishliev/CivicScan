@@ -54,6 +54,10 @@ adb reverse tcp:3000 tcp:3000
 
 Confirm the phone appears as `device`. On the phone, open [http://localhost:3000/scan](http://localhost:3000/scan) and allow precise location for the browser. The verified GPS fix was approximately 3 m. Start a scan, refresh while it is active, and check that GPS resumes. Use **Retry GPS** if a fix or upload fails.
 
+## Railway public demo
+
+For a public HTTPS link and QR code, use the [Railway deployment guide](docs/RAILWAY.md). It covers the read-only mode, fresh volume, exact environment variables, verification and rollback. The local hardware workflow uses its own database.
+
 ## Live use and hosting
 
 Use the phone while stationary or walking safely. Browser GPS requires HTTPS or localhost. For a trusted lab network, use `npm run dev -- --hostname 0.0.0.0` and point the ESP32 to the host's LAN address. Plain HTTP on a LAN exposes the device token to the network. Configure a strong `CIVICSCAN_DEVICE_TOKEN` for live devices, and prefer HTTPS for field use. Live image analysis is a local pixel heuristic (no external AI service, no API key); it runs only when invoked and can be disabled with `CIVICSCAN_ANALYSIS_ENABLED=false`. Its results are prototype screening, labelled for on-site verification. Optionally set `CIVICSCAN_OLLAMA_MODEL` (e.g. `gemma3:4b`) to have a local [Ollama](https://ollama.com) vision model judge live photos on the same machine; if Ollama is down, slow or answers outside the contract, the pixel heuristic answers instead.

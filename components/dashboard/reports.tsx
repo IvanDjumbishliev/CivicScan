@@ -74,12 +74,12 @@ function StatusButtons({ report, onSave }: { report: InfrastructureReport; onSav
   </div>;
 }
 
-export function Reports() {
+export function Reports({ publicDemo = false }: { publicDemo?: boolean } = {}) {
   const params = useSearchParams();
   const [selected, setSelected] = useState(params.get("id") ?? "");
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
-  const { reports, setReports, loading, error, reload } = useAllReports();
+  const { reports, setReports, loading, error, reload } = useAllReports(publicDemo);
   const ranked = useMemo(() => rankByCurrentPriority(reports), [reports]);
   const query = search.toLowerCase().trim();
   const filtered = ranked.filter((r) => `${r.title} ${r.description} ${categoryLabel[r.category]} ${r.severity.level} ${r.status}`.toLowerCase().includes(query));
@@ -93,8 +93,8 @@ export function Reports() {
   const update = (updated: InfrastructureReport) => setReports((old) => old.map((item) => item.id === updated.id ? updated : item));
   return <main id="main" tabIndex={-1} className="shell page reports-page">
     <header className="page-head"><div><p className="eyebrow"><span /> Review</p><h1>Barrier reports</h1><p>{loading ? "Loading…" : `${reports.length} reports · ${open} open`}</p></div>
-      <button type="button" className="button primary" aria-expanded={adding} aria-controls="manual-report" onClick={() => setAdding((value) => !value)}>{adding ? <><X size={18} /> Close</> : <><Plus size={18} /> Add report</>}</button></header>
-    {adding && <section className="panel section add-panel"><ManualReport compact sessionId={null} captureId={null} location={null} onSaved={(report) => { reload(); setSelected(report.id); setAdding(false); setSearch(""); }} /></section>}
+      {!publicDemo && <button type="button" className="button primary" aria-expanded={adding} aria-controls="manual-report" onClick={() => setAdding((value) => !value)}>{adding ? <><X size={18} /> Close</> : <><Plus size={18} /> Add report</>}</button>}</header>
+    {!publicDemo && adding && <section className="panel section add-panel"><ManualReport compact sessionId={null} captureId={null} location={null} onSaved={(report) => { reload(); setSelected(report.id); setAdding(false); setSearch(""); }} /></section>}
     <div className="dash-grid reports-grid">
       <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ClipboardList size={19} /></span><div><h2>Reports</h2><p>Highest priority first</p></div></div>
         <div className="filter-row"><label><span className="sr-only">Search reports</span><input type="search" aria-controls="report-results" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search title, category or severity" /></label></div>
@@ -104,9 +104,9 @@ export function Reports() {
       </section>
       {current && <section id="selected-report" className="panel section" aria-label="Selected report details">
         <ReportDetails report={current} street={signal?.street} />
-        <StatusButtons report={current} onSave={update} />
-        {current.location && <StreetSignal report={current} signal={signal} state={projectState} />}
-        <details className="edit-box"><summary className="inline"><Pencil size={16} aria-hidden="true" /> Edit report</summary><Editor key={current.id} report={current} onSave={update} /></details>
+        {!publicDemo && <StatusButtons report={current} onSave={update} />}
+        {current.location && <StreetSignal report={current} signal={signal} state={projectState} publicDemo={publicDemo} />}
+        {!publicDemo && <details className="edit-box"><summary className="inline"><Pencil size={16} aria-hidden="true" /> Edit report</summary><Editor key={current.id} report={current} onSave={update} /></details>}
       </section>}
     </div>
   </main>;

@@ -21,15 +21,16 @@ export function shortTitle(title: string, max = 140) {
 
 const streetText = (project: Pick<PublicProject, "streets">) => project.streets.map(({ name, number }) => `ул. „${name}“${number ? ` № ${number}` : ""}`).join(", ");
 const valueText = (project: Pick<PublicProject, "valueEur">) => project.valueEur === null ? null : `€${fmt(project.valueEur, 0)}`;
+export const isSyntheticProject = (project: Pick<PublicProject, "id">) => project.id.startsWith("synthetic-procurement-");
 const valueLabel = (project: Pick<PublicProject, "kind">) => project.kind === "contract" ? "contract value" : "estimated value";
 function NewTab() {
   return <><ExternalLink size={13} aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></>;
 }
 
 /** Spoken description of a project marker. */
-export function projectLabel(project: Pick<PublicProject, "title" | "kind" | "publishedOn" | "streets" | "valueEur">) {
+export function projectLabel(project: Pick<PublicProject, "id" | "title" | "kind" | "publishedOn" | "streets" | "valueEur">) {
   const value = valueText(project);
-  return `${shortTitle(project.title, 100)}. ${projectKindLabel[project.kind]} ${project.publishedOn}${value ? `, ${value} ${valueLabel(project)}` : ""}, ${streetText(project)}. Public procurement record from ЦАИС ЕОП, not a barrier observation.`;
+  return `${shortTitle(project.title, 100)}. ${projectKindLabel[project.kind]} ${project.publishedOn}${value ? `, ${value} ${valueLabel(project)}` : ""}, ${streetText(project)}. ${isSyntheticProject(project) ? "Synthetic procurement example." : "Public procurement record from ЦАИС ЕОП, not a barrier observation."}`;
 }
 
 export function ProjectLayerToggle({ checked, onChange, count }: { checked: boolean; onChange: (checked: boolean) => void; count?: number }) {
@@ -61,9 +62,9 @@ function MoreDetails({ project }: { project: PublicProject }) {
       <div><dt>EU funding</dt><dd>{project.euFunded ? project.program ?? "EU-funded, programme not stated" : project.euFunded === false ? "Not EU-funded" : "Not stated"}</dd></div>
       {project.uniqueNumber && <div><dt>Procurement number</dt><dd>{project.uniqueNumber}</dd></div>}
       <div><dt>Full subject</dt><dd>{project.title}</dd></div>
-      <div><dt>Map position</dt><dd>{project.location ? `OpenStreetMap, from the ${project.locationPrecision === "address" ? "address" : "street name (approximate)"} in the record` : "Not placed: the address could not be located near the reported barrier"}</dd></div>
+      <div><dt>Map position</dt><dd>{isSyntheticProject(project) ? "Illustrative marker" : project.location ? `OpenStreetMap, from the ${project.locationPrecision === "address" ? "address" : "street name (approximate)"} in the record` : "Not placed: the address could not be located near the reported barrier"}</dd></div>
     </dl>
-    <p><a href={project.dataUrl} target="_blank" rel="noopener noreferrer">Official open data for {project.publishedOn} <NewTab /></a></p>
+    {!isSyntheticProject(project) && <p><a href={project.dataUrl} target="_blank" rel="noopener noreferrer">Official open data for {project.publishedOn} <NewTab /></a></p>}
   </details>;
 }
 
@@ -76,7 +77,7 @@ export function ProjectCard({ project, flag, selected = false, onShow }: { proje
     <p className="project-context">{streetText(project)} · {projectKindLabel[project.kind]} {project.publishedOn}{project.euFunded ? <> · <span className="pill project-eu">EU-funded</span></> : null}</p>
     {flag && <ReviewFlagNote flag={flag} />}
     <p className="project-actions">
-      <a href={project.sourceUrl ?? project.dataUrl} target="_blank" rel="noopener noreferrer">{project.sourceUrl ? "Open in ЦАИС ЕОП" : "Open the official record"} <NewTab /></a>
+      {!isSyntheticProject(project) && <a href={project.sourceUrl ?? project.dataUrl} target="_blank" rel="noopener noreferrer">{project.sourceUrl ? "Open in ЦАИС ЕОП" : "Open the official record"} <NewTab /></a>}
       {onShow && project.location && <button type="button" className="link-button" aria-pressed={selected} onClick={() => onShow(project.id)}><MapPin size={14} aria-hidden="true" /> {selected ? "Shown on map" : "Show on map"}</button>}
     </p>
     <MoreDetails project={project} />
@@ -96,23 +97,24 @@ function Progress({ state }: { state: ProjectsState }) {
 /** One-line source statement: what was searched and where it came from. */
 export function SourceNote({ data }: { data: ReadyProjects }) {
   const { source } = data;
+  if (source.name === "Synthetic procurement examples") return <p className="small">Synthetic procurement example with an illustrative value and location.</p>;
   const failed = source.failedDays.length ? ` ${source.failedDays.length} day${source.failedDays.length === 1 ? "" : "s"} could not be read.` : "";
   return <p className="small">Source: <a href={source.url} target="_blank" rel="noopener noreferrer">ЦАИС ЕОП open data</a>, {source.from} to {source.to}, {fmt(source.regionRecords, 0)} {source.city} records; streets from OpenStreetMap.{failed}</p>;
 }
 
 /** Records for the dashboard layer. Pure and props-driven so it renders in tests. */
-export function ProjectPanel({ state, flags = noFlags, selected, onSelect }: { state: ProjectsState; flags?: Flags; selected?: string; onSelect: (id: string) => void }) {
+export function ProjectPanel({ state, flags = noFlags, selected, onSelect, publicDemo = false }: { state: ProjectsState; flags?: Flags; selected?: string; onSelect: (id: string) => void; publicDemo?: boolean }) {
   const projects = state.status === "ready" ? rankProjects(state.data.projects, flags) : [];
   const flagged = projects.filter((project) => flags.has(project.id)).length;
   return <section id="project-layer" className="panel section project-panel" aria-labelledby="project-layer-title">
     <div className="panel-heading flush"><span className="tile-icon project"><Landmark size={19} /></span><div><h2 id="project-layer-title">Public procurement on reported streets</h2>
-      <p>Real ЦАИС ЕОП records naming a reported street · not counted in barrier metrics</p></div></div>
+      <p>{publicDemo ? "Synthetic procurement examples" : "Real ЦАИС ЕОП records naming a reported street · not counted in barrier metrics"}</p></div></div>
     <Progress state={state} />
     {state.status === "ready" && <>
       {flagged > 0 && <p className="review-summary" role="status"><AlertTriangle size={16} aria-hidden="true" /> {flagged} contract{flagged === 1 ? "" : "s"} on streets with several open barrier reports</p>}
       {projects.length ? <ul className="project-cards">{projects.map((project) => <li key={project.id}>
         <ProjectCard project={project} flag={flags.get(project.id)} selected={selected === project.id} onShow={onSelect} />
-      </li>)}</ul> : <p className="empty">No ЦАИС ЕОП record in this period names the streets of these reports.</p>}
+      </li>)}</ul> : <p className="empty">{publicDemo ? "No synthetic project matches these reports." : "No ЦАИС ЕОП record in this period names the streets of these reports."}</p>}
       <SourceNote data={state.data} />
     </>}
   </section>;
@@ -133,7 +135,7 @@ export function ReportStreetProjects({ state, reportId, flags = noFlags, onEnabl
     {!street ? <p className="small">OpenStreetMap did not return a street name for this location.</p>
       : projects.length ? <ul className="street-project-list">{projects.slice(0, 5).map((project) => <li key={project.id}>
         <b>{valueText(project) ?? "Value not published"}</b>
-        <a href={project.sourceUrl ?? project.dataUrl} target="_blank" rel="noopener noreferrer">{shortTitle(project.title, 100)} <NewTab /></a>
+        {isSyntheticProject(project) ? <span>{shortTitle(project.title, 100)}</span> : <a href={project.sourceUrl ?? project.dataUrl} target="_blank" rel="noopener noreferrer">{shortTitle(project.title, 100)} <NewTab /></a>}
         <small>{projectKindLabel[project.kind]} {project.publishedOn}{project.euFunded ? " · EU-funded" : ""}</small>
       </li>)}</ul>
       : <p className="small">No ЦАИС ЕОП record from {state.data.source.from} to {state.data.source.to} names ул. „{street}“.</p>}

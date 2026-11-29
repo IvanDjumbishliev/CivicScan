@@ -1,6 +1,9 @@
 import { parseNear, type ProjectsResponse } from "@/lib/impact/projects";
 import { ensureIndex, geocoder, matchProjects } from "@/lib/impact/public-projects/service";
 
+import { publicDemoEnabled } from "@/lib/public-demo/mode";
+import { publicDemoPoints, publicDemoProcurement } from "@/lib/public-demo/procurement";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -13,6 +16,9 @@ export const dynamic = "force-dynamic";
  * this handler only wires the request.
  */
 export async function GET(request: Request) {
+  if (publicDemoEnabled()) {
+    return Response.json(publicDemoProcurement(publicDemoPoints(request)), { headers: { "Cache-Control": "no-store" } });
+  }
   const points = parseNear(new URL(request.url).searchParams.getAll("near"));
   const state = ensureIndex();
   if (state.status !== "ready") {

@@ -6,6 +6,8 @@ import { detectCandidate } from "@/lib/sensors/candidate";
 import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact";
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
+import { publicDemoEnabled } from "@/lib/public-demo/mode";
+import { publicDemoReports } from "@/lib/public-demo/reports";
 import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
 
 function ensureActive(session: contract.ScanSession) {
@@ -167,6 +169,10 @@ export const commands = {
   reports(request: Request) {
     const raw = new URL(request.url).searchParams.get("mode");
     const mode = raw === null ? "demo" : contract.mode.parse(raw);
+    if (publicDemoEnabled()) {
+      if (mode !== "demo") throw new HttpError(403, "public_demo_read_only", "The public demo contains synthetic reports only.");
+      return reply({ reports: publicDemoReports(repository()) });
+    }
     return reply({ reports: repository().list("report", mode) });
   },
 
@@ -187,7 +193,9 @@ export const commands = {
   },
 
   report(_request: Request, id: string) {
-    return reply({ report: required(repository().get("report", id), "Report") });
+    const db = repository();
+    const report = publicDemoEnabled() ? publicDemoReports(db).find((item) => item.id === id) ?? null : db.get("report", id);
+    return reply({ report: required(report, "Report") });
   },
 
   async patchReport(request: Request, id: string) {
