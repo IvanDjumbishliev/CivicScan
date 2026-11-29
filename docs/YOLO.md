@@ -33,7 +33,8 @@ curl -L -o weights/yolo11n_tactile.pt https://github.com/DARoSLab/GuideTWSI/raw/
 When YOLO recognises tactile paving (≥ 0.75) on a photo that has a GPS match, the analyze command stores a tactile sighting (database kind `tactile`: time, position, confidence). This happens even though no report is created. `GET /api/tactile?mode=live|demo` returns the sightings. The dashboard map draws a yellow line through consecutive sightings from the same scan session that are at most 60 m apart, and a short yellow mark for a lone sighting (`components/map/trails.ts`).
 
 - It means "the AI saw tactile paving here", not "the paving is intact". Damage detection is not implemented.
-- Lines are straight between GPS fixes. Photos are triggered by distance changes, so gaps are expected.
+- Each run is snapped to walkable paths with the public OSM foot router (`CIVICSCAN_FOOT_ROUTER_URL`, default `https://routing.openstreetmap.de/routed-foot`; only sighting coordinates are sent). If routing fails or detours more than 2.5×, the run is drawn straight and dotted. Photos are triggered by distance changes, so gaps are expected.
+- ESP32 photos are checked automatically (one at a time; a newer photo replaces one still waiting), so they extend the line without anyone tapping.
 - The schema lives in `lib/analysis/tactile.ts`, outside `lib/contracts`. It is a proposed addition to agree with the team before merging.
 
 ## Run as a systemd user unit (like civic-ollama)
@@ -67,6 +68,21 @@ It runs on the CPU (about 0.7 s per photo for both models on this laptop). The G
 - The pothole model was trained on dashcam road views. In our test it found 1 of 7 real close-up pothole photos, often labelling holes as cracks instead. A miss means nothing.
 - The tactile model also fired on a hand (0.70), which is why its threshold is 0.75.
 - ESP32 photos are triggered by distance changes, not continuous video, so some damage is never photographed.
+
+## Testing from the street (Cloudflare quick tunnel)
+
+No account needed. It gives a random public HTTPS URL for the local app, which also makes phone GPS work without Chrome flags:
+
+```bash
+curl -sSL -o ~/.local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2025.11.1/cloudflared-linux-amd64 && chmod +x ~/.local/bin/cloudflared
+systemd-run --user --unit=civic-tunnel ~/.local/bin/cloudflared tunnel --no-autoupdate --url http://localhost:3100
+journalctl --user -u civic-tunnel | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
+```
+
+- The URL changes every time the tunnel restarts. For a fixed URL, use a named tunnel on a Cloudflare account and domain.
+- ESP32: set `CIVIC_API_URL` to the tunnel URL and `CIVIC_ROOT_CA` to the GTS Root R4 PEM (`/etc/ssl/certs/GTS_Root_R4.pem`), keep the device token, and reflash.
+- Anyone with the URL can open the app. Device uploads still need the device token. Stop the tunnel when not testing: `systemctl --user stop civic-tunnel`.
+- Same-origin checks accept the `X-Forwarded-Proto`/`Host` that the tunnel forwards (`lib/validation/http.ts`).
 
 ## Licences
 

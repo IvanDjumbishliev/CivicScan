@@ -7,6 +7,7 @@ import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact"
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
 import type { TactileSighting } from "@/lib/analysis/tactile";
+import { tactileMap } from "@/lib/analysis/tactile-route";
 import { HttpError, json, readBody, reply, required, requireDevice, requireSameOrigin } from "./http";
 import { latestOnlyQueue } from "./auto-check";
 
@@ -184,10 +185,10 @@ export const commands = {
     return reply({ reports: repository().list("report", mode) });
   },
 
-  tactile(request: Request) {
+  async tactile(request: Request) {
     const raw = new URL(request.url).searchParams.get("mode");
     const mode = raw === null ? "demo" : contract.mode.parse(raw);
-    return reply({ sightings: repository().list("tactile", mode) });
+    return reply(await tactileMap(repository().list("tactile", mode)));
   },
 
   async createReport(request: Request) {

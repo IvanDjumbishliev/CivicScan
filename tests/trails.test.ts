@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { tactileLines } from "@/components/map/trails";
 import type { TactileSighting } from "@/lib/analysis/tactile";
 
@@ -24,4 +24,16 @@ it("breaks the line at gaps over 60 m and never joins different walks", () => {
   ]);
   expect(result.lines).toEqual([[[42.5, 27.47], [42.5003, 27.47]]]);
   expect(result.spots).toEqual([[42.502, 27.47], [42.5021, 27.47]]);
+});
+
+it("snaps a run to the foot router's path, and falls back to a straight line on failure or a long detour", async () => {
+  const { snapRun } = await import("@/lib/analysis/tactile-route");
+  const run: [number, number][] = [[42.49, 27.4697], [42.4903, 27.4697]];
+  const route = (distance: number) => vi.fn(async () => new Response(JSON.stringify({ code: "Ok", routes: [{ distance, geometry: { coordinates: [[27.4697, 42.49], [27.4698, 42.4901], [27.4697, 42.4903]] } }] })));
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  expect(await snapRun(run, route(40))).toEqual({ points: [[42.49, 27.4697], [42.4901, 27.4698], [42.4903, 27.4697]], snapped: true });
+  const other: [number, number][] = [[42.5, 27.47], [42.5003, 27.47]];
+  expect(await snapRun(other, route(900))).toEqual({ points: other, snapped: false });
+  const third: [number, number][] = [[42.51, 27.47], [42.5103, 27.47]];
+  expect(await snapRun(third, vi.fn(async () => { throw new TypeError("fetch failed"); }))).toEqual({ points: third, snapped: false });
 });

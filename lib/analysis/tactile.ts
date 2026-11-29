@@ -16,5 +16,9 @@ export const tactileSighting = z.object({
   accuracyM: z.number().nonnegative(),
   confidence: z.number().min(0).max(1),
 });
-export const tactileResponse = z.object({ sightings: z.array(tactileSighting) });
+const latLon = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)]);
+/** A drawn run of tactile paving. snapped=true: follows walkable OpenStreetMap paths; false: straight between fixes. */
+export const tactilePath = z.object({ points: z.array(latLon).min(2).max(5000), snapped: z.boolean() });
+export const tactileResponse = z.object({ sightings: z.array(tactileSighting), paths: z.array(tactilePath).default([]), spots: z.array(latLon).default([]) });
+export type TactilePath = z.infer<typeof tactilePath>;
 export type TactileSighting = z.infer<typeof tactileSighting>;
