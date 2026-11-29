@@ -9,5 +9,5 @@ export function GET(request: Request, context: { params: Promise<{ id: string }>
 }
 
 export function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  return serve(async () => commands.patchReport(request, routeId.parse(await context.params).id));
+  return serve(async () => commands.patchReport(request, routeId.parse(await context.params).id), { access: { request, kind: "operator" } });
 }

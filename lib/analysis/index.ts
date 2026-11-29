@@ -1,5 +1,6 @@
 import { analysisResult, type AnalysisResult } from "@/lib/contracts";
 import { HttpError } from "@/lib/validation/http";
+import { publicDemoEnabled } from "@/lib/public-demo/mode";
 import { analyzePixels } from "./heuristic";
 import { analyzeWithOllama, ollamaConfig } from "./ollama";
 
@@ -41,7 +42,7 @@ export function liveProvider(fetcher: typeof fetch = fetch): ImageProvider {
   if (process.env.CIVICSCAN_ANALYSIS_ENABLED === "false") {
     throw new HttpError(503, "analysis_unconfigured", "Image analysis is disabled on this server. You can submit a manual report.");
   }
-  const ollama = ollamaConfig();
+  const ollama = publicDemoEnabled() ? null : ollamaConfig();
   return {
     async analyze(jpeg) {
       let fallback: AnalysisResult;

@@ -5,5 +5,5 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function POST(request: Request) {
-  return serve(() => commands.register(request));
+  return serve(() => commands.register(request), { access: { request, kind: "device" } });
 }

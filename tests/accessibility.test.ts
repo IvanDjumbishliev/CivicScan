@@ -182,8 +182,8 @@ describe("map alternatives", () => {
 });
 
 describe("landmarks and skip link", () => {
-  it("puts a skip link first, pointing at the main landmark", () => {
-    const html = render(RootLayout, { children: createElement("main", { id: "main" }) });
+  it("puts a skip link first, pointing at the main landmark", async () => {
+    const html = renderToStaticMarkup(await RootLayout({ children: createElement("main", { id: "main" }) }));
     expect(html).toMatch(/<body><a class="skip-link" href="#main">Skip to main content<\/a><header/);
     expect(html).toContain('<nav aria-label="Main navigation">');
   });

@@ -5,5 +5,5 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function POST(request: Request) {
-  return serve(() => commands.capture(request));
+  return serve(() => commands.capture(request), { access: { request, kind: "capture" } });
 }

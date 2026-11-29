@@ -1,3 +1,6 @@
+import { POST as login } from "@/app/api/operator/login/route";
+import { POST as logout } from "@/app/api/operator/logout/route";
+import { createOperatorToken, operatorConfig, validOperatorToken } from "@/lib/operator/auth";
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { GET as health } from "@/app/api/health/route";
@@ -51,6 +54,9 @@ beforeAll(() => {
 beforeEach(() => {
   vi.stubEnv("CIVICSCAN_PUBLIC_DEMO", "true");
   vi.stubEnv("RAILWAY_ENVIRONMENT_ID", undefined);
+  vi.stubEnv("CIVICSCAN_OPERATOR_SECRET", undefined);
+  vi.stubEnv("CIVICSCAN_OPERATOR_SESSION_KEY", undefined);
+  vi.stubEnv("CIVICSCAN_PUBLIC_ORIGIN", undefined);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -197,4 +203,117 @@ it("guides an authorized local user from an unregistered board to phone-only GPS
   expect(await analyzed.json()).toMatchObject({ analysis: { explanation: expect.stringContaining("Prototype pixel heuristic") } });
   expect(fetch).not.toHaveBeenCalled();
   expect((await stopSession(post(`/api/sessions/${id}/stop`, {}), context(id))).status).toBe(200);
+});
+
+const origin = "https://demo.example.test";
+const operatorSecret = "operator-test-secret-not-for-production";
+const deviceToken = "device-test-token-not-for-production";
+
+function configureOperator() {
+  vi.stubEnv("CIVICSCAN_PUBLIC_ORIGIN", origin);
+  vi.stubEnv("CIVICSCAN_OPERATOR_SECRET", operatorSecret);
+  vi.stubEnv("CIVICSCAN_OPERATOR_SESSION_KEY", "session-test-key-not-for-production");
+  vi.stubEnv("CIVICSCAN_DEVICE_TOKEN", deviceToken);
+}
+
+function loginRequest(secret: string, from = origin) {
+  return new Request(origin + "/api/operator/login", {
+    method: "POST", headers: { Origin: from },
+    body: new URLSearchParams({ secret }),
+  });
+}
+
+it("fails closed without configuration and issues a secure, expiring cookie only after correct same-origin credentials", async () => {
+  expect((await login(loginRequest(operatorSecret))).status).toBe(403);
+  configureOperator();
+  expect((await login(loginRequest(operatorSecret, "https://other.example"))).status).toBe(403);
+  const good = await login(loginRequest(operatorSecret));
+  expect(good.status).toBe(303);
+  expect(good.headers.get("location")).toBe("/scan");
+  expect(good.headers.get("set-cookie")).toMatch(/^__Host-civicscan-operator=.*; Path=\/; Max-Age=28800; HttpOnly; Secure; SameSite=Strict$/);
+  const config = operatorConfig()!;
+  const now = Date.now();
+  const token = createOperatorToken(config, now);
+  expect(validOperatorToken(token, now)).toBe(true);
+  expect(validOperatorToken(token + "x", now)).toBe(false);
+  expect(validOperatorToken(token, now + 8 * 60 * 60 * 1000)).toBe(false);
+  vi.stubEnv("CIVICSCAN_OPERATOR_SECRET", deviceToken);
+  expect(operatorConfig()).toBeNull();
+});
+
+it("keeps device traffic and operator sessions separate while supporting live GPS and JPEGs", async () => {
+  configureOperator();
+  const signedIn = await login(loginRequest(operatorSecret));
+  const cookie = signedIn.headers.get("set-cookie")!.split(";")[0];
+  const credentials = { Authorization: `Bearer ${deviceToken}` };
+  const operator = { cookie, Origin: origin };
+  const post = (path: string, payload: unknown, credentials: Record<string, string>) => new Request(origin + path, {
+    method: "POST", headers: { ...credentials, "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+  const get = (path: string, credentials: Record<string, string>) => new Request(origin + path, { headers: credentials });
+  expect((await reports(get("/api/reports?mode=live", credentials))).status).toBe(403);
+  expect((await reports(get("/api/reports?mode=live", operator))).status).toBe(200);
+  expect((await capture(get("/api/captures/private-capture", credentials), context("private-capture"))).status).toBe(403);
+  expect((await capture(get("/api/captures/private-capture", operator), context("private-capture"))).status).toBe(200);
+  expect((await createSession(post("/api/sessions", { mode: "live" }, credentials))).status).toBe(403);
+  expect((await createSession(post("/api/sessions", { mode: "live" }, { ...operator, Origin: "https://other.example" }))).status).toBe(403);
+
+  const deviceId = "board-live";
+  const device = { id: deviceId, name: "Test board", mode: "live" };
+  expect((await register(post("/api/devices/register", device, operator))).status).toBe(401);
+  expect((await register(post("/api/devices/register", { ...device, mode: "demo" }, credentials))).status).toBe(403);
+  expect((await register(post("/api/devices/register", device, credentials))).status).toBe(201);
+  expect((await heartbeat(post("/api/devices/heartbeat", { deviceId, uptimeMs: 10, capabilities: { camera: true, distance: true, motion: false } }, credentials))).status).toBe(200);
+  const live = await createSession(post("/api/sessions", { mode: "live", deviceId, cameraAllowed: true }, operator));
+  expect(live.status).toBe(201);
+  const { session: { id } } = await live.json();
+  const active = await activeSession(get(`/api/devices/active-session?deviceId=${deviceId}`, credentials));
+  expect(await active.json()).toMatchObject({ session: { id } });
+  const time = new Date().toISOString();
+  expect((await uploadLocation(post("/api/locations", { ...privateLocation, timestamp: time, sessionId: id }, operator))).status).toBe(201);
+  const readings = [{ sequence: 1, uptimeMs: 30, timestamp: time, distanceMm: 200, accelerationMps2: null, angularVelocityRadS: null }];
+  const packet = await telemetry(post("/api/telemetry", { schemaVersion: 1, deviceId, sessionId: id, readings }, credentials));
+  expect(await packet.json()).toMatchObject({ accepted: 1, latest: { location: null } });
+
+  const image = new Uint8Array(await readFile("public/demo-evidence.jpg"));
+  const uploadFor = (withDevice: boolean, headers: Record<string, string>) => {
+    const form = new FormData();
+    form.set("image", new Blob([image], { type: "image/jpeg" }), "sample.jpg");
+    form.set("sessionId", id);
+    form.set("timestamp", time);
+    if (withDevice) form.set("deviceId", deviceId);
+    return upload(new Request(origin + "/api/captures", { method: "POST", headers, body: form }));
+  };
+  expect((await uploadFor(false, credentials)).status).toBe(403);
+  expect((await uploadFor(true, {})).status).toBe(403);
+  const photo = await uploadFor(true, credentials);
+  expect(photo.status).toBe(201);
+  expect(await photo.json()).toMatchObject({ capture: { location: null } });
+  expect((await uploadFor(false, operator)).status).toBe(201);
+  const details = await session(get(`/api/sessions/${id}`, operator), context(id));
+  expect(await details.json()).toMatchObject({ location: privateLocation, latest: { location: { sample: privateLocation } } });
+  expect((await stopSession(post(`/api/sessions/${id}/stop`, {}, credentials), context(id))).status).toBe(403);
+  expect((await stopSession(post(`/api/sessions/${id}/stop`, {}, operator), context(id))).status).toBe(200);
+  const signedOut = await logout(post("/api/operator/logout", {}, operator));
+  expect(signedOut.headers.get("set-cookie")).toContain("Max-Age=0");
+});
+
+it("applies a persistent login limit and releases it after the window", async () => {
+  configureOperator();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    for (let i = 0; i < 10; i++) {
+      const attempt = await login(loginRequest("wrong"));
+      expect(attempt.status).toBe(303);
+      expect(attempt.headers.get("set-cookie")).toBeNull();
+    }
+    const blocked = await login(loginRequest(operatorSecret));
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBe("600");
+    clock.mockReturnValue(now + 601_000);
+    expect((await login(loginRequest(operatorSecret))).headers.get("set-cookie")).toContain("HttpOnly");
+  } finally {
+    clock.mockRestore();
+  }
 });

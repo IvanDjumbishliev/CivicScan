@@ -6,9 +6,10 @@ import { detectCandidate } from "@/lib/sensors/candidate";
 import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact";
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
+import { operatorRequest } from "@/lib/operator/auth";
 import { publicDemoEnabled } from "@/lib/public-demo/mode";
 import { publicDemoReports, publicDemoSeedReady } from "@/lib/public-demo/reports";
-import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
+import { HttpError, json, readBody, reply, required, requireDevice, requireOperator } from "./http";
 
 function ensureActive(session: contract.ScanSession) {
   if (session.stoppedAt) throw new HttpError(409, "session_stopped", "The scan session has ended");
@@ -64,6 +65,7 @@ export const commands = {
 
   async startSession(request: Request) {
     const input = await json(request, contract.sessionInput);
+    if (publicDemoEnabled() && input.mode !== "live") throw new HttpError(403, "public_demo_read_only", "Cloud scans must use live mode.");
     const db = repository();
     return db.transaction(() => {
       if (input.deviceId) {
@@ -115,7 +117,7 @@ export const commands = {
         history.unshift(evidence);
         accepted++;
       }
-      return reply({ accepted, latest: history[0] ? locateReading(db, session.id, history[0]) : null });
+      return reply({ accepted, latest: history[0] ? (publicDemoEnabled() ? { ...history[0], location: null } : locateReading(db, session.id, history[0])) : null });
     });
   },
 
@@ -146,6 +148,7 @@ export const commands = {
       sessionId: form.get("sessionId"), deviceId: form.get("deviceId") ?? undefined,
       timestamp: form.get("timestamp") || null, uptimeMs: integer("uptimeMs"), sequence: integer("sequence"), bootId: form.get("bootId") ?? undefined,
     });
+    if (publicDemoEnabled() && !input.deviceId) requireOperator(request);
     const image = form.get("image");
     if (!image || typeof image === "string" || image.type !== "image/jpeg") throw new HttpError(415, "media_type", "Attach a JPEG in the image field");
     if (image.size > limit) throw new HttpError(413, "too_large", "JPEG exceeds the configured size limit");
@@ -165,7 +168,7 @@ export const commands = {
       const capture = { ...input, id: crypto.randomUUID(), bytes: bytes.length, receivedAt: now() };
       db.save("capture", capture.id, session.id, capture);
       db.saveImage(capture.id, bytes);
-      return reply({ capture: locateCapture(db, capture) }, 201);
+      return reply({ capture: publicDemoEnabled() && input.deviceId ? { ...capture, location: null } : locateCapture(db, capture) }, 201);
     });
   },
 
@@ -178,14 +181,15 @@ export const commands = {
     const raw = new URL(request.url).searchParams.get("mode");
     const mode = raw === null ? "demo" : contract.mode.parse(raw);
     if (publicDemoEnabled()) {
-      if (mode !== "demo") throw new HttpError(403, "public_demo_read_only", "The public demo contains synthetic reports only.");
-      return reply({ reports: publicDemoReports(repository()) });
+      if (mode === "demo") return reply({ reports: publicDemoReports(repository()) });
+      requireOperator(request);
     }
     return reply({ reports: repository().list("report", mode) });
   },
 
   async createReport(request: Request) {
     const input = await json(request, contract.reportInput);
+    if (publicDemoEnabled() && input.mode !== "live") throw new HttpError(403, "public_demo_read_only", "Cloud demo reports are read-only.");
     const db = repository();
     return db.transaction(() => {
       const capture = input.captureId ? locateCapture(db, required(db.get("capture", input.captureId), "Capture")) : null;
@@ -200,9 +204,11 @@ export const commands = {
     });
   },
 
-  report(_request: Request, id: string) {
+  report(request: Request, id: string) {
     const db = repository();
-    const report = publicDemoEnabled() ? publicDemoReports(db).find((item) => item.id === id) ?? null : db.get("report", id);
+    const report = publicDemoEnabled()
+      ? publicDemoReports(db).find((item) => item.id === id) ?? (operatorRequest(request) ? db.get("report", id) : null)
+      : db.get("report", id);
     return reply({ report: required(report, "Report") });
   },
 
@@ -210,7 +216,9 @@ export const commands = {
     const changes = await json(request, contract.reportPatch);
     const db = repository();
     return db.transaction(() => {
-      const report = { ...required(db.get("report", id), "Report"), ...changes, updatedAt: now() };
+      const current = required(db.get("report", id), "Report");
+      if (publicDemoEnabled() && current.mode !== "live") throw new HttpError(403, "public_demo_read_only", "Cloud demo reports are read-only.");
+      const report = { ...current, ...changes, updatedAt: now() };
       report.impact = estimateImpact(report.assumptions, report.severity.level);
       db.save("report", id, report.mode, report);
       return reply({ report });

@@ -74,7 +74,7 @@ function StatusButtons({ report, onSave }: { report: InfrastructureReport; onSav
   </div>;
 }
 
-export function Reports({ publicDemo = false }: { publicDemo?: boolean } = {}) {
+export function Reports({ publicDemo = false, cloudOperator = false }: { publicDemo?: boolean; cloudOperator?: boolean } = {}) {
   const params = useSearchParams();
   const [selected, setSelected] = useState(params.get("id") ?? "");
   const [search, setSearch] = useState("");
@@ -85,10 +85,11 @@ export function Reports({ publicDemo = false }: { publicDemo?: boolean } = {}) {
   const filtered = ranked.filter((r) => `${r.title} ${r.description} ${categoryLabel[r.category]} ${r.severity.level} ${r.status}`.toLowerCase().includes(query));
   const current = filtered.find((r) => r.id === selected) ?? filtered[0];
   // Every located report is looked up so the NOT DONE signal can count open barriers on the same street.
-  const points = useMemo<ReportPoint[]>(() => reports.flatMap((r) => r.location ? [{ id: r.id, latitude: r.location.latitude, longitude: r.location.longitude }] : []), [reports]);
+  const points = useMemo<ReportPoint[]>(() => reports.flatMap((r) => r.location && (!cloudOperator || r.mode === "demo") ? [{ id: r.id, latitude: r.location.latitude, longitude: r.location.longitude }] : []), [reports, cloudOperator]);
   const projectState = useStreetProjects(points, true);
   const flags = useMemo(() => reviewFlags(projectState.status === "ready" ? projectState.data.projects : [], reports), [projectState, reports]);
   const signal = current && projectState.status === "ready" ? notDoneSignal(current, reports, projectState.data, flags) : null;
+  const canEdit = !publicDemo && (!cloudOperator || current?.mode === "live");
   const open = reports.filter((r) => r.status !== "resolved").length;
   const update = (updated: InfrastructureReport) => setReports((old) => old.map((item) => item.id === updated.id ? updated : item));
   return <main id="main" tabIndex={-1} className="shell page reports-page">
@@ -104,9 +105,9 @@ export function Reports({ publicDemo = false }: { publicDemo?: boolean } = {}) {
       </section>
       {current && <section id="selected-report" className="panel section" aria-label="Selected report details">
         <ReportDetails report={current} street={signal?.street} />
-        {!publicDemo && <StatusButtons report={current} onSave={update} />}
-        {current.location && <StreetSignal report={current} signal={signal} state={projectState} publicDemo={publicDemo} />}
-        {!publicDemo && <details className="edit-box"><summary className="inline"><Pencil size={16} aria-hidden="true" /> Edit report</summary><Editor key={current.id} report={current} onSave={update} /></details>}
+        {canEdit && <StatusButtons report={current} onSave={update} />}
+        {current.location && (!cloudOperator || current.mode === "demo") && <StreetSignal report={current} signal={signal} state={projectState} publicDemo={publicDemo || cloudOperator} />}
+        {canEdit && <details className="edit-box"><summary className="inline"><Pencil size={16} aria-hidden="true" /> Edit report</summary><Editor key={current.id} report={current} onSave={update} /></details>}
       </section>}
     </div>
   </main>;

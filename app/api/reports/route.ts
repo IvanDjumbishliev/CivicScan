@@ -9,5 +9,5 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
-  return serve(() => commands.createReport(request));
+  return serve(() => commands.createReport(request), { access: { request, kind: "operator" } });
 }

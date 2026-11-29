@@ -5,5 +5,5 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function POST(request: Request) {
-  return serve(() => commands.startSession(request));
+  return serve(() => commands.startSession(request), { access: { request, kind: "operator" } });
 }

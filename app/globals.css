@@ -306,3 +306,8 @@ h4 { margin: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .06
 @media (max-width: 580px) { .detail-head h2 { font-size: 1.2rem; } .detail-score { font-size: 1.35rem; } }
 
 .public-demo-banner { padding-block: .6rem; }
+
+@media (max-width: 400px) {
+  .nav-inner nav .operator-nav svg { display: block; }
+  .nav-inner nav .operator-nav span { display: none; }
+}

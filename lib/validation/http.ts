@@ -1,17 +1,38 @@
-import { timingSafeEqual } from "node:crypto";
+import { operatorConfig, operatorRequest, secretEquals } from "@/lib/operator/auth";
 import { z } from "zod";
 import { publicDemoEnabled } from "@/lib/public-demo/mode";
 
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
-export function requireDevice(request: Request, mode: "demo" | "live") {
-  if (mode === "demo") return;
+function validDevice(request: Request) {
   const token = process.env.CIVICSCAN_DEVICE_TOKEN;
-  if (!token) throw new HttpError(503, "device_auth_unconfigured", "Live device ingestion requires CIVICSCAN_DEVICE_TOKEN");
-  const expected = Buffer.from(`Bearer ${token}`);
-  const actual = Buffer.from(request.headers.get("authorization") ?? "");
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new HttpError(401, "unauthorized", "Invalid device token");
+  return !!token && secretEquals(request.headers.get("authorization") ?? "", `Bearer ${token}`);
+}
+export function requireDevice(request: Request, mode: "demo" | "live") {
+  if (mode === "demo" && !publicDemoEnabled()) return;
+  if (mode === "demo") throw new HttpError(403, "public_demo_read_only", "Cloud devices must use live mode.");
+  if (!process.env.CIVICSCAN_DEVICE_TOKEN) throw new HttpError(503, "device_auth_unconfigured", "Live device ingestion requires CIVICSCAN_DEVICE_TOKEN");
+  if (!validDevice(request)) throw new HttpError(401, "unauthorized", "Invalid device token");
+}
+
+export function requireOperator(request: Request) {
+  if (!operatorRequest(request)) throw new HttpError(403, "public_demo_read_only", "Sign in as an operator to use this feature.");
+  if (!["GET", "HEAD"].includes(request.method) && request.headers.get("origin") !== operatorConfig()?.origin) {
+    throw new HttpError(403, "origin_not_allowed", "Use the configured CivicScan HTTPS origin.");
+  }
+}
+
+type Access = { request: Request; kind: "operator" | "device" | "capture" };
+function requireCloudAccess(access?: Access) {
+  if (!access || !operatorConfig()) {
+    throw new HttpError(403, "public_demo_read_only", "This operation is unavailable in the read-only public demo.");
+  }
+  if (access.kind === "device" || (access.kind === "capture" && access.request.headers.has("authorization"))) {
+    requireDevice(access.request, "live");
+  } else {
+    requireOperator(access.request);
+  }
 }
 export function required<T>(value: T | null, resource: string): T {
   if (value === null) throw new HttpError(404, "not_found", `${resource} not found`);
@@ -48,11 +69,9 @@ export async function json<T>(request: Request, schema: z.ZodType<T>) {
   catch { throw new HttpError(400, "invalid_json", "Expected a JSON request body"); }
   return schema.parse(value);
 }
-export async function serve(work: () => Response | Promise<Response>, { publicRead = false } = {}) {
+export async function serve(work: () => Response | Promise<Response>, { publicRead = false, access }: { publicRead?: boolean; access?: Access } = {}) {
   try {
-    if (!publicRead && publicDemoEnabled()) {
-      throw new HttpError(403, "public_demo_read_only", "This operation is unavailable in the read-only public demo.");
-    }
+    if (!publicRead && publicDemoEnabled()) requireCloudAccess(access);
     return await work();
   }
   catch (error) {

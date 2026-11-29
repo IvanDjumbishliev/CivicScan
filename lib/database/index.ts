@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Device, ImageCapture, InfrastructureReport, LocationSample, ReadingEvidence, ScanSession } from "@/lib/contracts";
 
 type Records = {
+  operatorLimit: { failures: number; until: number };
   device: Device;
   session: ScanSession;
   telemetry: ReadingEvidence;

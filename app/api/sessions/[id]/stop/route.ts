@@ -5,5 +5,5 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  return serve(async () => commands.stopSession(request, routeId.parse(await context.params).id));
+  return serve(async () => commands.stopSession(request, routeId.parse(await context.params).id), { access: { request, kind: "operator" } });
 }
