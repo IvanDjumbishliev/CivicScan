@@ -1,0 +1,37 @@
+# Brings up the CivicScan web app for local development.
+#
+#   cp .env.example .env.local   # fill in CIVICSCAN_DEVICE_TOKEN at least
+#   docker compose up
+#   open http://localhost:3000
+#
+# Source is bind-mounted, so edits on the host take effect without rebuilding (same live-reload
+# as running "npm run dev" directly). node_modules stays INSIDE the container (the second volume
+# below) so the host's own node_modules, or lack of one, does not interfere.
+#
+# This does not start the ESP32-CAM firmware (a physical device, flashed from the host; see
+# firmware/esp32-cam/README.md) or an AI model for live image analysis - CIVICSCAN_ANALYSIS_ENABLED
+# defaults to true with the built-in pixel heuristic; to use the optional local Ollama model
+# instead, run Ollama on the host and set CIVICSCAN_OLLAMA_URL=http://host.docker.internal:11434
+# in .env.local (not http://127.0.0.1:11434 - that would mean the container itself).
+services:
+  web:
+    build:
+      context: .
+      target: dev
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env.example
+      # Loaded after .env.example, so any value repeated here wins; keep real secrets only here,
+      # never in .env.example. Create it first: cp .env.example .env.local
+      - path: .env.local
+        required: false
+    environment:
+      # Overrides .env.example's localhost:3000: WATCHPACK_POLLING helps file-change detection
+      # through Docker's filesystem bind mount on some hosts (notably Windows/macOS).
+      - WATCHPACK_POLLING=true
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+      - ./data:/app/data

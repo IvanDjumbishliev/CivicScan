@@ -2,8 +2,25 @@
 #include "config.h"
 #include <WiFi.h>
 #include <sys/time.h>
+#include <time.h>
+
+namespace {
+// The clock starts at 1970 at boot. An HTTPS request before Wi-Fi/NTP finish checks the server's
+// certificate against that date and fails every time. Seed a rough time from the build timestamp
+// first, so it is at least in the right year; WifiManager::tick() overwrites it with the real
+// time over NTP once connected.
+void seedClockFromBuildTime() {
+  struct tm compiled{};
+  if (!strptime(__DATE__ " " __TIME__, "%b %d %Y %H:%M:%S", &compiled)) return;
+  const time_t approx = mktime(&compiled);
+  if (approx <= 0) return;
+  const timeval now{approx, 0};
+  settimeofday(&now, nullptr);
+}
+}  // namespace
 
 void WifiManager::begin() {
+  seedClockFromBuildTime();
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   if (strlen(CIVIC_WIFI_SSID)) WiFi.begin(CIVIC_WIFI_SSID, CIVIC_WIFI_PASSWORD);

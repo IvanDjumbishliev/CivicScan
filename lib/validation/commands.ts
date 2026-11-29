@@ -7,7 +7,7 @@ import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact"
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
 import type { TactileSighting } from "@/lib/analysis/tactile";
-import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
+import { HttpError, json, readBody, reply, required, requireDevice, requireSameOrigin } from "./http";
 
 function ensureActive(session: contract.ScanSession) {
   if (session.stoppedAt) throw new HttpError(409, "session_stopped", "The scan session has ended");
@@ -24,6 +24,7 @@ export const commands = {
   health: () => reply({ status: "ok", schemaVersion: 1 }),
 
   async register(request: Request) {
+    requireSameOrigin(request);
     const input = await json(request, contract.registration);
     requireDevice(request, input.mode);
     const db = repository();
@@ -37,6 +38,7 @@ export const commands = {
   },
 
   async heartbeat(request: Request) {
+    requireSameOrigin(request);
     const input = await json(request, contract.heartbeat);
     const db = repository();
     return db.transaction(() => {
@@ -57,6 +59,7 @@ export const commands = {
   },
 
   async startSession(request: Request) {
+    requireSameOrigin(request);
     const input = await json(request, contract.sessionInput);
     const db = repository();
     return db.transaction(() => {
@@ -76,7 +79,8 @@ export const commands = {
     return reply(sessionDetail(db, required(db.get("session", id), "Session")));
   },
 
-  stopSession(_request: Request, id: string) {
+  stopSession(request: Request, id: string) {
+    requireSameOrigin(request);
     const db = repository();
     return db.transaction(() => {
       const old = required(db.get("session", id), "Session");
@@ -87,6 +91,7 @@ export const commands = {
   },
 
   async telemetry(request: Request) {
+    requireSameOrigin(request);
     const batch = await json(request, contract.telemetryBatch);
     const db = repository();
     const receivedAt = now();
@@ -111,6 +116,7 @@ export const commands = {
   },
 
   async location(request: Request) {
+    requireSameOrigin(request);
     const location = await json(request, contract.locationSample);
     const db = repository();
     return db.transaction(() => {
@@ -121,6 +127,7 @@ export const commands = {
   },
 
   async capture(request: Request) {
+    requireSameOrigin(request);
     const contentType = request.headers.get("content-type");
     if (!contentType?.toLowerCase().startsWith("multipart/form-data;")) throw new HttpError(415, "media_type", "Use multipart/form-data");
     const limit = Number(process.env.CIVICSCAN_MAX_JPEG_BYTES || 1048576);
@@ -178,6 +185,7 @@ export const commands = {
   },
 
   async createReport(request: Request) {
+    requireSameOrigin(request);
     const input = await json(request, contract.reportInput);
     const db = repository();
     return db.transaction(() => {
@@ -198,6 +206,7 @@ export const commands = {
   },
 
   async patchReport(request: Request, id: string) {
+    requireSameOrigin(request);
     const changes = await json(request, contract.reportPatch);
     const db = repository();
     return db.transaction(() => {
@@ -209,6 +218,7 @@ export const commands = {
   },
 
   async analyze(request: Request) {
+    requireSameOrigin(request);
     const { captureId } = await json(request, contract.analyzeInput);
     const db = repository();
     const stored = required(db.get("capture", captureId), "Capture");

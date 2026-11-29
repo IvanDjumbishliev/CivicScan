@@ -4,6 +4,33 @@ import { z } from "zod";
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
+/**
+ * Blocks a browser acting across sites: a form or script on another page that submits to this
+ * server. Checked against the request's own URL, so it works from any address this server is
+ * reached at. A request with neither header (a script, curl, or the ESP32 firmware, which sends
+ * neither) is let through: this guards the browser-CSRF threat model, not scripted API access,
+ * which the device token and this app's lack of accounts do not try to stop either.
+ */
+export function requireSameOrigin(request: Request) {
+  const site = request.headers.get("origin") ?? refererOrigin(request.headers.get("referer"));
+  if (site === null) return;
+  const expected = new URL(request.url);
+  let actual: URL;
+  try { actual = new URL(site); }
+  catch { throw new HttpError(403, "cross_origin", "Request origin is not allowed"); }
+  if (actual.protocol !== expected.protocol || actual.host !== expected.host) {
+    throw new HttpError(403, "cross_origin", "Request origin is not allowed");
+  }
+}
+function refererOrigin(referer: string | null): string | null {
+  if (!referer) return null;
+  try {
+    const url = new URL(referer);
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return null;
+  }
+}
 export function requireDevice(request: Request, mode: "demo" | "live") {
   if (mode === "demo") return;
   const token = process.env.CIVICSCAN_DEVICE_TOKEN;

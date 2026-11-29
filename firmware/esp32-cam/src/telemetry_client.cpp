@@ -1,7 +1,6 @@
 #include "telemetry_client.h"
 #include "config.h"
 #include <HTTPClient.h>
-#include <WiFiClientSecure.h>
 #include <esp_system.h>
 #include <memory>
 
@@ -15,17 +14,34 @@ bool TelemetryClient::configured() const { return strlen(CIVIC_API_URL) && strle
 int TelemetryClient::request(const char* method, const String& path, const char* contentType, const uint8_t* payload, size_t length, String* response) {
   if (!configured()) return -1;
   const String url = String(CIVIC_API_URL) + path;
-  WiFiClient plain;
-  WiFiClientSecure tls;
   HTTPClient http;
+  // tls_/plain_ are kept alive on this object across every call (see telemetry_client.h): as
+  // long as the underlying socket is still open and setReuse(true) below, HTTPClient skips the
+  // connect and TLS handshake entirely and reuses it. Without that, every single request -
+  // every heartbeat, every telemetry flush - paid a full handshake from scratch, which is why
+  // publishing was bottlenecked to one round trip every few seconds instead of every ~1 s.
   if (url.startsWith("https://")) {
-    if (!strlen(CIVIC_ROOT_CA)) return -1;
-    tls.setCACert(CIVIC_ROOT_CA);
-    tls.setHandshakeTimeout(4);
-    if (!http.begin(tls, url)) return -1;
-  } else if (!url.startsWith("http://") || !http.begin(plain, url)) {
+    if (!strlen(CIVIC_ROOT_CA)) {
+      Serial.println("No CIVIC_ROOT_CA configured for an https:// CIVIC_API_URL.");
+      return -1;
+    }
+    if (!tlsConfigured_) {
+      tls_.setCACert(CIVIC_ROOT_CA);
+      tls_.setHandshakeTimeout(Config::tlsHandshakeTimeoutS);
+      tlsConfigured_ = true;
+    }
+    if (!http.begin(tls_, url)) {
+      Serial.println("HTTPClient::begin failed (malformed CIVIC_API_URL?).");
+      return -1;
+    }
+  } else if (!url.startsWith("http://")) {
+    Serial.println("CIVIC_API_URL must start with http:// or https://.");
+    return -1;
+  } else if (!http.begin(plain_, url)) {
+    Serial.println("HTTPClient::begin failed (malformed CIVIC_API_URL?).");
     return -1;
   }
+  http.setReuse(true);
   http.setTimeout(Config::httpTimeoutMs);
   http.setConnectTimeout(Config::httpTimeoutMs);
   http.addHeader("Authorization", String("Bearer ") + CIVIC_DEVICE_TOKEN);
