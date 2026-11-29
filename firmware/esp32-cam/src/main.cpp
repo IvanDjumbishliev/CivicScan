@@ -6,7 +6,6 @@
 #include "session_manager.h"
 #include "telemetry_client.h"
 #include "wifi_manager.h"
-#include <algorithm>
 #include <esp_timer.h>
 
 namespace {
@@ -17,33 +16,20 @@ WifiManager wifi;
 TelemetryClient client;
 SessionManager session;
 bool distanceReady, cameraReady, registered;
-uint32_t lastSample, lastFlush, lastPoll, lastHeartbeat, sequence, lastCandidate;
-uint32_t lastReport, published;
+uint32_t lastSample, lastFlush, lastPoll, lastHeartbeat, sequence, lastPhotoAt;
+uint32_t lastReport, published, lastAlertPoll, lastAlertAt;
 Reading readings[Config::bufferSize];
 size_t buffered;
-int baseline[8];
-size_t baselineCount, baselineNext;
 
 uint64_t uptimeMs() { return esp_timer_get_time() / 1000; }
 bool ok(int code) { return code >= 200 && code < 300; }
 
-bool candidate(int value, uint32_t now) {
-  if (value < 0) return false;
-  bool deviation = false;
-  if (baselineCount >= 5) {
-    int sorted[8];
-    std::copy_n(baseline, baselineCount, sorted);
-    std::sort(sorted, sorted + baselineCount);
-    const int median = (sorted[(baselineCount - 1) / 2] + sorted[baselineCount / 2]) / 2;
-    deviation = abs(value - median) >= Config::candidateDeviationMm;
-  }
-  if (!deviation) {
-    baseline[baselineNext++ % 8] = value;
-    baselineCount = std::min(baselineCount + 1, size_t(8));
-    return false;
-  }
-  if (lastCandidate && now - lastCandidate < Config::candidateCooldownMs) return false;
-  lastCandidate = now;
+// A photo every Config::candidateCooldownMs, regardless of whether distance changed. Previously
+// this only fired on a distance deviation from a rolling baseline; that baseline/deviation logic
+// is gone now that every cooldown window takes a photo unconditionally.
+bool dueForPhoto(uint32_t now) {
+  if (lastPhotoAt && now - lastPhotoAt < Config::candidateCooldownMs) return false;
+  lastPhotoAt = now;
   return true;
 }
 
@@ -101,9 +87,16 @@ void loop() {
     lastPoll = now;
     if (session.poll(client, now)) {
       buffered = 0;
-      baselineCount = baselineNext = lastCandidate = 0;
+      lastPhotoAt = 0;  // let a new session take a photo right away, not wait out an old cooldown
+      lastAlertAt = 0;  // a new session starts with no stale alert carried over from the last one
     }
   }
+  if (registered && session.active(now) && now - lastAlertPoll >= Config::alertPollMs) {
+    lastAlertPoll = now;
+    JsonDocument alert;
+    if (client.getAlert(alert) == 200 && alert["hole"] | false) lastAlertAt = now;
+  }
+  proximity.setAlert(lastAlertAt && now - lastAlertAt < Config::alertHoldMs);
   if (session.active(now) && now - lastSample >= Config::sampleMs) {
     lastSample = now;
     Reading reading;
@@ -117,18 +110,23 @@ void loop() {
       Serial.println("Telemetry buffer full; dropped oldest reading.");
     }
     readings[buffered++] = reading;
-    const bool deviation = candidate(reading.distanceMm, now);
-    if (deviation && registered && cameraReady && session.cameraAllowed) {
+    if (dueForPhoto(now) && registered && cameraReady && session.cameraAllowed) {
+      // Split out so a slow upload (network/server) and a slow capture (camera/resolution) show
+      // up as two different numbers instead of one combined guess.
+      const uint32_t captureStart = millis();
       camera_fb_t* frame = camera.capture(reading.uptimeMs);
+      const uint32_t captureMs = millis() - captureStart;
       if (frame) {
         reading.uptimeMs = Camera::frameUptimeMs(*frame);
         const uint64_t current = uptimeMs();
         reading.timestamp = current >= reading.uptimeMs ? wifi.utcTimestamp(current - reading.uptimeMs) : String();
         flush();
+        const uint32_t uploadStart = millis();
         const int status = client.upload(session.id, reading, frame->buf, frame->len);
-        Serial.printf("Candidate JPEG upload: %d (%ux%u, %u bytes, limit %u)\n", status, static_cast<unsigned>(frame->width),
-                      static_cast<unsigned>(frame->height), static_cast<unsigned>(frame->len),
-                      static_cast<unsigned>(Config::maxJpeg));
+        const uint32_t uploadMs = millis() - uploadStart;
+        Serial.printf("Photo upload: %d (%ux%u, %u bytes, limit %u) - capture %u ms, upload %u ms\n", status,
+                      static_cast<unsigned>(frame->width), static_cast<unsigned>(frame->height),
+                      static_cast<unsigned>(frame->len), static_cast<unsigned>(Config::maxJpeg), captureMs, uploadMs);
         camera.release(frame);
       }
     }

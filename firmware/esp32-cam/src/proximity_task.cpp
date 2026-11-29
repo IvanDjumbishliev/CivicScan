@@ -19,7 +19,7 @@ void ProximityTask::run(void* self) {
       lastPing = millis();
       task.latestMm_ = task.sensor_->readMm();
     }
-    if (buzzer) ProximityBuzzer::update(task.latestMm_, millis());
+    if (buzzer) ProximityBuzzer::update(task.latestMm_, millis(), task.alert_);
     vTaskDelay(pdMS_TO_TICKS(5));
   }
 }

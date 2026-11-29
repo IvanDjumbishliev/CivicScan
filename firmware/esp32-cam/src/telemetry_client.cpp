@@ -1,6 +1,5 @@
 #include "telemetry_client.h"
 #include "config.h"
-#include <HTTPClient.h>
 #include <esp_system.h>
 #include <memory>
 
@@ -14,12 +13,15 @@ bool TelemetryClient::configured() const { return strlen(CIVIC_API_URL) && strle
 int TelemetryClient::request(const char* method, const String& path, const char* contentType, const uint8_t* payload, size_t length, String* response) {
   if (!configured()) return -1;
   const String url = String(CIVIC_API_URL) + path;
-  HTTPClient http;
-  // tls_/plain_ are kept alive on this object across every call (see telemetry_client.h): as
-  // long as the underlying socket is still open and setReuse(true) below, HTTPClient skips the
-  // connect and TLS handshake entirely and reuses it. Without that, every single request -
-  // every heartbeat, every telemetry flush - paid a full handshake from scratch, which is why
-  // publishing was bottlenecked to one round trip every few seconds instead of every ~1 s.
+  // Diagnostic only: tells us whether the persistent client was already connected (reuse
+  // working: no new handshake needed) before this call touches it.
+  const bool wasConnected = url.startsWith("https://") ? tls_.connected() : plain_.connected();
+  const uint32_t startedAt = millis();
+  // http_ (like tls_/plain_) is a class member, not a local variable: HTTPClient's destructor
+  // unconditionally calls _client->stop() with no check for reuse at all, so a call-scoped,
+  // freshly-destructed-every-time HTTPClient closed the connection regardless of setReuse()/
+  // end(), which is why reuse never actually took effect even though the server (confirmed by
+  // hand, over a plain socket, tolerating multi-second idle gaps) was never the problem.
   if (url.startsWith("https://")) {
     if (!strlen(CIVIC_ROOT_CA)) {
       Serial.println("No CIVIC_ROOT_CA configured for an https:// CIVIC_API_URL.");
@@ -30,25 +32,28 @@ int TelemetryClient::request(const char* method, const String& path, const char*
       tls_.setHandshakeTimeout(Config::tlsHandshakeTimeoutS);
       tlsConfigured_ = true;
     }
-    if (!http.begin(tls_, url)) {
+    if (!http_.begin(tls_, url)) {
       Serial.println("HTTPClient::begin failed (malformed CIVIC_API_URL?).");
       return -1;
     }
   } else if (!url.startsWith("http://")) {
     Serial.println("CIVIC_API_URL must start with http:// or https://.");
     return -1;
-  } else if (!http.begin(plain_, url)) {
+  } else if (!http_.begin(plain_, url)) {
     Serial.println("HTTPClient::begin failed (malformed CIVIC_API_URL?).");
     return -1;
   }
-  http.setReuse(true);
-  http.setTimeout(Config::httpTimeoutMs);
-  http.setConnectTimeout(Config::httpTimeoutMs);
-  http.addHeader("Authorization", String("Bearer ") + CIVIC_DEVICE_TOKEN);
-  if (contentType) http.addHeader("Content-Type", contentType);
-  const int status = http.sendRequest(method, const_cast<uint8_t*>(payload), length);
-  if (response && status == 200) *response = http.getString();
-  http.end();
+  http_.setReuse(true);
+  http_.setTimeout(Config::httpTimeoutMs);
+  http_.setConnectTimeout(Config::httpTimeoutMs);
+  http_.addHeader("Authorization", String("Bearer ") + CIVIC_DEVICE_TOKEN);
+  if (contentType) http_.addHeader("Content-Type", contentType);
+  const int status = http_.sendRequest(method, const_cast<uint8_t*>(payload), length);
+  if (response && status == 200) *response = http_.getString();
+  const uint32_t elapsedMs = millis() - startedAt;
+  Serial.printf("%s %s: %d in %u ms (connection %s)\n", method, path.c_str(), status, elapsedMs,
+                wasConnected ? "reused" : "new");
+  http_.end();
   if (status < 200 || status >= 300) Serial.printf("HTTP %s %s: %d\n", method, path.c_str(), status);
   return status;
 }
@@ -78,6 +83,11 @@ int TelemetryClient::heartbeat(uint64_t uptimeMs, bool distance, bool motion, bo
 int TelemetryClient::getSession(JsonDocument& response) {
   String json;
   const int status = request("GET", String("/api/devices/active-session?deviceId=") + CIVIC_DEVICE_ID, nullptr, nullptr, 0, &json);
+  return status == 200 && deserializeJson(response, json) ? -1 : status;
+}
+int TelemetryClient::getAlert(JsonDocument& response) {
+  String json;
+  const int status = request("GET", String("/api/devices/alert?deviceId=") + CIVIC_DEVICE_ID, nullptr, nullptr, 0, &json);
   return status == 200 && deserializeJson(response, json) ? -1 : status;
 }
 int TelemetryClient::send(const String& sessionId, const Reading* readings, size_t count) {

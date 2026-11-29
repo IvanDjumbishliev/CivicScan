@@ -8,6 +8,7 @@ Local base URL is `http://localhost:3000`. Requests use JSON except JPEG upload.
 | POST `/api/devices/register` | `{id,name,mode}` | `{device}` (201 new, 200 existing) |
 | POST `/api/devices/heartbeat` | `{deviceId,uptimeMs,capabilities:{distance,motion,camera}}` | `{device}` |
 | GET `/api/devices/active-session?deviceId=ID` | Device ID | `{session}` with null when idle |
+| GET `/api/devices/alert?deviceId=ID` | Device ID | `{hole}`: true if a pothole was found in a photo from this device's active session within the last 8 s |
 | POST `/api/sessions` | `{mode,deviceId?,cameraAllowed?}` | `{session}` (201). Device assignment and device camera are optional. Starting a scan for a device that already has one stops the old scan |
 | GET `/api/sessions/:id` | Session ID | `{session,device,latest,candidate,capture,location}`; nullable evidence |
 | POST `/api/sessions/:id/stop` | Session ID | `{session}`; retry returns the original stop time |
@@ -56,6 +57,7 @@ Set `CAP` to the uploaded capture ID. The synthetic provider creates a reviewabl
 ```sh
 CAP=replace-with-capture-id
 curl -fsS -H 'Content-Type: application/json' -d "{\"captureId\":\"$CAP\"}" "$BASE/api/analyze"
+curl -fsS "$BASE/api/devices/alert?deviceId=civicscan-001" # {"hole":true} if that analysis found a pothole
 curl -fsS -H 'Content-Type: application/json' -d "{\"mode\":\"demo\",\"sessionId\":\"$SID\",\"title\":\"Uneven walkway\",\"description\":\"Synthetic walkthrough\",\"category\":\"damaged-sidewalk\",\"severity\":{\"level\":\"moderate\",\"confidence\":0.6,\"explanation\":\"Manual estimate\"},\"assumptions\":{\"peoplePerDay\":200,\"delaySeconds\":30,\"daysPerYear\":365,\"accessibility\":0.5,\"confidence\":0.5}}" "$BASE/api/reports"
 curl -fsS "$BASE/api/reports?mode=demo"
 RID=replace-with-report-id

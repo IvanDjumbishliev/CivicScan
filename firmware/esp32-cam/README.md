@@ -57,6 +57,8 @@ pio device monitor
 
 Press reset after the monitor opens. The automated checks cover the loudness mapping, PWM setup, and sensor startup. They cannot hear the buzzer: listen for four rising beeps, then move a target toward the sensor.
 
+The main firmware also polls the server (`alertPollMs` in `include/config.h`, every 2 s) for whether a pothole was recently found in a photo from its active session. When it has, the buzzer switches to a distinct rhythm, twice the normal beep rate, for `alertHoldMs` (3 s), independent of how close anything is to the HC-SR04.
+
 ### HC-SR04 ultrasonic sensor test
 
 The firmware's distance sensor. Wire with the power off:
@@ -90,4 +92,4 @@ Press reset after the monitor opens. Face a flat surface 100-500 mm away until t
 
 If automatic uploading fails, consult the MB board manual for BOOT/GPIO0 and reset sequencing. Disconnect boot straps after flashing and reset into normal mode. Watch serial logs for the IP, sensor status, I²C addresses, session changes, and HTTP status.
 
-Start a Live scan in the phone UI with the matching device ID. GPS and event-triggered device pictures require explicit permission or opt-in. Aim the camera at the surface and keep faces and license plates out of frame. There is no embedded GPS. The firmware publishes HC-SR04 distance, or null when there is no valid reading. It has no motion sensor: acceleration and angular velocity are always null, and heartbeats report motion as unavailable. It also drives the proximity buzzer, using the wiring and settings of the buzzer test. Ranging and the buzzer run in their own task, so they work without Wi-Fi or an active scan. See [Hardware](../../docs/HARDWARE.md) for bench checks.
+Start a Live scan in the phone UI with the matching device ID. GPS and device photos require explicit permission or opt-in. With that allowed, the board uploads a photo every `candidateCooldownMs` (3 s by default; see `include/config.h`), on a timer, not only when the distance reading changes. Aim the camera at the surface and keep faces and license plates out of frame. There is no embedded GPS. The firmware publishes HC-SR04 distance, or null when there is no valid reading. It has no motion sensor: acceleration and angular velocity are always null, and heartbeats report motion as unavailable. It also drives the proximity buzzer, using the wiring and settings of the buzzer test. Ranging and the buzzer run in their own task, so they work without Wi-Fi or an active scan. See [Hardware](../../docs/HARDWARE.md) for bench checks.

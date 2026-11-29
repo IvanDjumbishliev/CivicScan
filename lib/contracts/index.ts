@@ -97,3 +97,6 @@ export const captureResponse = z.object({ capture: imageCapture });
 export const reportResponse = z.object({ report: infrastructureReport });
 export const analyzeResponse = z.object({ analysis: analysisResult, report: infrastructureReport.nullable() });
 export const healthResponse = z.object({ status: z.literal("ok"), schemaVersion: z.literal(1) });
+// Polled by the device, separately from active-session: whether a pothole was found recently in
+// a photo from the device's current session, so it can sound a distinct alert on its buzzer.
+export const deviceAlertResponse = z.object({ hole: z.boolean() });

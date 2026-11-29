@@ -21,6 +21,9 @@ function reportLocation(capture: contract.ImageCapture | null) {
   if (!capture?.location) return null;
   return contract.coordinates.parse(capture.location.sample);
 }
+// How recently a pothole report must have been created to still sound the device's alert; a
+// little longer than the device's own poll interval, so a single poll reliably catches it.
+const holeAlertWindowMs = 8000;
 
 export const commands = {
   health: () => reply({ status: "ok", schemaVersion: 1 }),
@@ -58,6 +61,19 @@ export const commands = {
     const device = required(db.get("device", deviceId), "Device");
     requireDevice(request, device.mode);
     return reply({ session: activeSession(db, deviceId) });
+  },
+
+  deviceAlert(request: Request) {
+    const deviceId = contract.id.parse(new URL(request.url).searchParams.get("deviceId"));
+    const db = repository();
+    const device = required(db.get("device", deviceId), "Device");
+    requireDevice(request, device.mode);
+    const session = activeSession(db, deviceId);
+    if (!session) return reply({ hole: false });
+    const cutoff = Date.now() - holeAlertWindowMs;
+    const hole = db.list("report", session.mode).some((report) =>
+      report.sessionId === session.id && report.evidence?.image.category === "pothole" && Date.parse(report.createdAt) >= cutoff);
+    return reply({ hole });
   },
 
   async startSession(request: Request) {
