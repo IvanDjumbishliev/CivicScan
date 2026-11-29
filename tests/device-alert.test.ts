@@ -1,7 +1,7 @@
 // Isolated in-memory database: must be set before the first call to repository() below.
 process.env.CIVICSCAN_DB_PATH = ":memory:";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { repository } from "@/lib/database";
 import { makeReport, now } from "@/lib/database/observations";
 import { demoAssumptions, estimateImpact } from "@/lib/impact";
@@ -64,4 +64,25 @@ it("stops alerting once the pothole report falls outside the alert window", asyn
 
   saveReport("s-stale", "pothole", 60000); // far older than the 8 s alert window
   expect(await alert("dev-stale")).toEqual({ status: 200, body: { hole: false } });
+});
+
+it("raises the alert as soon as the quick YOLO check sees a pothole, before any report", async () => {
+  const { quickCheckDevicePhoto } = await import("@/lib/validation/commands");
+  const { default: sharp } = await import("sharp");
+  const jpeg = new Uint8Array(await sharp({ create: { width: 64, height: 48, channels: 3, background: { r: 150, g: 150, b: 150 } } }).jpeg().toBuffer());
+  const yolo = (detections: unknown[]) => vi.fn(async () => new Response(JSON.stringify({ elapsedMs: 50, imageWidthPx: 64, imageHeightPx: 48, detections })));
+  const pothole = { model: "pothole", class: "pothole", confidence: 0.71, boxNormalized: [0.2, 0.5, 0.4, 0.7] };
+  const db = repository();
+  db.save("device", "dev-quick", "demo", { id: "dev-quick", name: "x", mode: "demo", seenAt: now(), uptimeMs: null, capabilities: null });
+  db.save("session", "s-quick", "dev-quick", { id: "s-quick", mode: "demo", deviceId: "dev-quick", cameraAllowed: true, startedAt: now(), stoppedAt: null });
+  db.save("capture", "c-quick", "s-quick", { id: "c-quick", sessionId: "s-quick", deviceId: "dev-quick", timestamp: null, receivedAt: now(), bytes: jpeg.length });
+  db.saveImage("c-quick", jpeg);
+  process.env.CIVICSCAN_YOLO_URL = "http://yolo.test";
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  expect(await quickCheckDevicePhoto("c-quick", "s-quick", yolo([{ ...pothole, confidence: 0.4 }]))).toBe(false);
+  expect(await alert("dev-quick")).toEqual({ status: 200, body: { hole: false } });
+  expect(await quickCheckDevicePhoto("c-quick", "s-quick", yolo([pothole]))).toBe(true);
+  expect(await alert("dev-quick")).toEqual({ status: 200, body: { hole: true } });
+  delete process.env.CIVICSCAN_YOLO_URL;
+  expect(await quickCheckDevicePhoto("c-quick", "s-quick", yolo([pothole]))).toBe(false);
 });
