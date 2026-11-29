@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { tactileLines, type LatLon } from "./tactile-lines";
-import type { TactilePath, TactileSighting } from "./tactile";
+import { tactileRuns, type LatLon } from "./tactile-lines";
+import type { TactilePath, TactileRun, TactileSighting } from "./tactile";
 
 /**
  * Snaps each run of tactile sightings to walkable paths with an OSRM foot router (default: the public
@@ -46,7 +46,9 @@ export async function snapRun(run: LatLon[], fetcher: typeof fetch = fetch, time
 }
 
 export async function tactileMap(sightings: TactileSighting[], fetcher: typeof fetch = fetch) {
-  const { lines, spots } = tactileLines(sightings);
-  const paths = await Promise.all(lines.map((run) => snapRun(run, fetcher)));
-  return { sightings, paths, spots };
+  const runs: TactileRun[] = await Promise.all(tactileRuns(sightings).map(async ({ captureIds, points }) => {
+    const path = points.length >= 2 ? await snapRun(points, fetcher) : { points, snapped: false };
+    return { id: captureIds[0], captureIds, points: path.points, snapped: path.snapped };
+  }));
+  return { sightings, runs };
 }

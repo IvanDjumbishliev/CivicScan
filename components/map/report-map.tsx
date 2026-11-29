@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Map as LeafletMap, LayerGroup, LeafletKeyboardEvent, Marker } from "leaflet";
+import type { Map as LeafletMap, LayerGroup, LeafletKeyboardEvent, Marker, Path } from "leaflet";
 import type { InfrastructureReport } from "@/lib/contracts";
 import type { PublicProject } from "@/lib/impact/projects";
 import { barrierLabel, severityShapeSvg } from "@/components/ui/severity";
@@ -10,6 +10,13 @@ import { Schematic } from "./schematic";
 import type { TactileLayer } from "@/components/ui/use-tactile";
 
 const trailColor = "#facc15";
+const trailSelectedColor = "#f97316";
+
+/** Highlights the selected tactile run (orange, thicker) without redrawing the map. */
+function markTactile(path: Path, active: boolean, spot: boolean) {
+  path.setStyle(active ? { color: trailSelectedColor, weight: spot ? 7 : 10, fillColor: trailSelectedColor } : { color: trailColor, weight: spot ? 5 : 7, fillColor: trailColor });
+  if (active) path.bringToFront();
+}
 
 // Marks the selected marker for both sighted users (white ring) and assistive technology (aria-pressed).
 function markSelected(marker: Marker, active: boolean) {
@@ -23,19 +30,22 @@ type Props = {
   reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void; describedBy?: string;
   /** Optional public procurement layer, drawn with its own marker shape and selection. */
   projects?: PublicProject[]; selectedProject?: string; onSelectProject?: (id: string) => void;
-  /** Tactile paving seen by the AI, drawn as a yellow layer under the markers. */
-  tactile?: TactileLayer;
+  /** Tactile paving seen by the AI, drawn as a yellow layer under the markers; clicking a run selects it. */
+  tactile?: TactileLayer; selectedTactile?: string; onSelectTactile?: (id: string) => void;
 };
 
 const noProjects: PublicProject[] = [];
-const noTactile: TactileLayer = { paths: [], spots: [] };
+const noTactile: TactileLayer = { runs: [], sightings: [] };
 
-export function ReportMap({ reports, selected, onSelect, describedBy, projects = noProjects, selectedProject, onSelectProject, tactile = noTactile }: Props) {
+export function ReportMap({ reports, selected, onSelect, describedBy, projects = noProjects, selectedProject, onSelectProject, tactile = noTactile, selectedTactile, onSelectTactile }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const layer = useRef<LayerGroup | null>(null);
   const markers = useRef(new Map<string, Marker>());
   const projectMarkers = useRef(new Map<string, Marker>());
+  const tactilePaths = useRef(new Map<string, { path: Path; spot: boolean }>());
+  const selectTactile = useRef(onSelectTactile);
+  const selectedTactileRef = useRef(selectedTactile);
   const select = useRef(onSelect);
   const selectProject = useRef(onSelectProject);
   const selectedRef = useRef(selected);
@@ -45,6 +55,11 @@ export function ReportMap({ reports, selected, onSelect, describedBy, projects =
 
   useEffect(() => { select.current = onSelect; }, [onSelect]);
   useEffect(() => { selectProject.current = onSelectProject; }, [onSelectProject]);
+  useEffect(() => { selectTactile.current = onSelectTactile; }, [onSelectTactile]);
+  useEffect(() => {
+    selectedTactileRef.current = selectedTactile;
+    for (const [id, { path, spot }] of tactilePaths.current) markTactile(path, id === selectedTactile, spot);
+  }, [selectedTactile]);
   useEffect(() => {
     let active = true;
     import("leaflet").then((L) => {
@@ -92,12 +107,18 @@ export function ReportMap({ reports, selected, onSelect, describedBy, projects =
     projectMarkers.current.clear();
     // Yellow layer, drawn first so markers stay on top: tactile paving the AI saw on located photos. A line
     // joins consecutive sightings of one walk; a lone sighting is a short mark.
-    for (const path of tactile.paths) {
-      const note = path.snapped ? "Tactile paving seen by the AI, drawn along the walkable path (test output)" : "Tactile paving seen by the AI, straight between GPS fixes (test output)";
-      leaflet.polyline(path.points, { color: trailColor, weight: 7, opacity: 0.9, lineCap: "round", lineJoin: "round", dashArray: path.snapped ? undefined : "2 10" }).bindTooltip(note).addTo(layer.current);
-    }
-    for (const spot of tactile.spots) {
-      leaflet.circle(spot, { radius: 8, color: trailColor, weight: 5, fillColor: trailColor, fillOpacity: 0.6 }).bindTooltip("Tactile paving seen by the AI (test output)").addTo(layer.current);
+    tactilePaths.current.clear();
+    for (const run of tactile.runs) {
+      const spot = run.points.length === 1;
+      const photos = `${run.captureIds.length} photo${run.captureIds.length === 1 ? "" : "s"}`;
+      const note = spot ? `Tactile paving seen by the AI · ${photos} · click for details`
+        : `Tactile paving seen by the AI · ${photos} · ${run.snapped ? "along the walkable path" : "straight between GPS fixes"} · click for details`;
+      const path: Path = spot
+        ? leaflet.circle(run.points[0], { radius: 8, color: trailColor, weight: 5, fillColor: trailColor, fillOpacity: 0.6 })
+        : leaflet.polyline(run.points, { color: trailColor, weight: 7, opacity: 0.9, lineCap: "round", lineJoin: "round", dashArray: run.snapped ? undefined : "2 10" });
+      path.bindTooltip(note).on("click", () => selectTactile.current?.(run.id)).addTo(layer.current);
+      markTactile(path, run.id === selectedTactileRef.current, spot);
+      tactilePaths.current.set(run.id, { path, spot });
     }
     for (const report of points) {
       const popup = document.createElement("span");
@@ -134,7 +155,8 @@ export function ReportMap({ reports, selected, onSelect, describedBy, projects =
       markSelected(marker, project.id === selectedProjectRef.current);
       projectMarkers.current.set(project.id, marker);
     }
-    const bounds: [number, number][] = [...points, ...projectPoints].map(({ location }) => [location!.latitude, location!.longitude]);
+    const bounds: [number, number][] = [...points, ...projectPoints].map(({ location }): [number, number] => [location!.latitude, location!.longitude])
+      .concat(tactile.runs.flatMap((run) => run.points));
     if (bounds.length) map.current.fitBounds(leaflet.latLngBounds(bounds), { padding: [35, 35], maxZoom: 16, animate: false });
   }, [leaflet, reports, projects, tactile]);
 

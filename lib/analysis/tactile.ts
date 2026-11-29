@@ -26,8 +26,13 @@ export const tactileSighting = z.object({
 export type TactileRegion = TactileSighting["regions"][number];
 export const tactileCaptureResponse = z.object({ sighting: tactileSighting.nullable() });
 const latLon = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)]);
-/** A drawn run of tactile paving. snapped=true: follows walkable OpenStreetMap paths; false: straight between fixes. */
-export const tactilePath = z.object({ points: z.array(latLon).min(2).max(5000), snapped: z.boolean() });
-export const tactileResponse = z.object({ sightings: z.array(tactileSighting), paths: z.array(tactilePath).default([]), spots: z.array(latLon).default([]) });
-export type TactilePath = z.infer<typeof tactilePath>;
+/** A drawn path. snapped=true: follows walkable OpenStreetMap paths; false: straight between fixes. */
+export type TactilePath = { points: [number, number][]; snapped: boolean };
+/**
+ * One yellow mark on the map: the drawn points (one point for a lone sighting) and the photos it came from.
+ * id is the first photo's capture id.
+ */
+export const tactileRun = z.object({ id, captureIds: z.array(id).min(1).max(1000), points: z.array(latLon).min(1).max(5000), snapped: z.boolean() });
+export const tactileResponse = z.object({ sightings: z.array(tactileSighting), runs: z.array(tactileRun).default([]) });
+export type TactileRun = z.infer<typeof tactileRun>;
 export type TactileSighting = z.infer<typeof tactileSighting>;
