@@ -174,8 +174,9 @@ export const commands = {
     return reply({ capture }, 201);
   },
 
-  photo(_request: Request, id: string) {
-    const bytes = required(repository().image(id), "JPEG");
+  async photo(_request: Request, id: string) {
+    const db = repository();
+    const bytes = await storedPhoto(db, id);
     return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
   },
 
@@ -246,7 +247,7 @@ export async function analyzeCapture(captureId: string): Promise<{ analysis: con
   const prior = existing();
   if (prior?.evidence) return { analysis: prior.evidence.image, report: prior, created: false };
   const provider = session.mode === "demo" ? demoProvider : liveProvider();
-  const { tactile, ...analysis } = await provider.analyze(required(db.image(captureId), "JPEG"));
+  const { tactile, ...analysis } = await provider.analyze(await storedPhoto(db, captureId));
   if (tactile) saveTactileSighting(captureId, stored, session, tactile);
   if (!analysis.detected || analysis.confidence < 0.5) return { analysis, report: null, created: false };
   return db.transaction(() => {
@@ -265,6 +266,22 @@ export async function analyzeCapture(captureId: string): Promise<{ analysis: con
     db.save("report", report.id, report.mode, report);
     return { analysis, report, created: true };
   });
+}
+
+/**
+ * A stored photo as the app shows and analyses it. With CIVICSCAN_DEVICE_ROTATE_180=true, ESP32 photos are
+ * turned 180° (for a camera mounted upside down), so the AI, the scan page, the reports and the red tactile
+ * outline all use the same upright image. Phone photos are never rotated; the stored original is unchanged.
+ */
+async function storedPhoto(db: ReturnType<typeof repository>, captureId: string): Promise<Uint8Array> {
+  const bytes = required(db.image(captureId), "JPEG");
+  if (process.env.CIVICSCAN_DEVICE_ROTATE_180 !== "true" || !db.get("capture", captureId)?.deviceId) return bytes;
+  try {
+    const { default: sharp } = await import("sharp");
+    return new Uint8Array(await sharp(bytes).rotate(180).jpeg({ quality: 90 }).toBuffer());
+  } catch {
+    return bytes;
+  }
 }
 
 /** Tactile paving is map context only (the yellow line), never a report. It needs a GPS match for the photo. */
