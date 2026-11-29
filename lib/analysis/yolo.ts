@@ -25,6 +25,8 @@ const detection = z.object({
   class: z.string().min(1).max(64),
   confidence: unit,
   boxNormalized: z.tuple([unit, unit, unit, unit]),
+  /** Segmentation outline from the tactile model, normalized to the image. */
+  polygonNormalized: z.array(z.tuple([unit, unit])).min(3).max(200).optional(),
 });
 export const yoloResponse = z.object({
   elapsedMs: z.number().nonnegative(),
@@ -62,7 +64,7 @@ function coveredShare(inner: Box, outer: Box) {
   return own > 0 ? overlap / own : 0;
 }
 
-export type YoloSummary = { pothole: YoloDetection | null; tactile: YoloDetection | null; ignoredOnTactile: number };
+export type YoloSummary = { pothole: YoloDetection | null; tactile: YoloDetection | null; tactiles: YoloDetection[]; ignoredOnTactile: number };
 
 /**
  * Best pothole and tactile detections above their thresholds. Tactile studs look like rough surface to the
@@ -73,7 +75,7 @@ export function summarizeYolo(response: YoloResponse): YoloSummary {
   const tactiles = response.detections.filter((d) => d.model === "tactile" && d.confidence >= tactileThreshold);
   const potholes = response.detections.filter((d) => d.model === "pothole" && d.class === "pothole" && d.confidence >= potholeThreshold);
   const kept = potholes.filter((p) => !tactiles.some((t) => coveredShare(p.boxNormalized, t.boxNormalized) >= 0.5));
-  return { pothole: best(kept), tactile: best(tactiles), ignoredOnTactile: potholes.length - kept.length };
+  return { pothole: best(kept), tactile: best(tactiles), tactiles, ignoredOnTactile: potholes.length - kept.length };
 }
 
 const disruptionNote = "Tactile paving damage check: unavailable (not implemented).";

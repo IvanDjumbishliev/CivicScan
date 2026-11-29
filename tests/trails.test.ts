@@ -6,7 +6,7 @@ const s1 = "11111111-1111-4111-8111-111111111111", s2 = "22222222-2222-4222-8222
 let n = 0;
 const sighting = (sessionId: string, minute: number, latitude: number): TactileSighting => ({
   captureId: `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`, sessionId, mode: "live",
-  capturedAt: `2026-11-29T10:${String(minute).padStart(2, "0")}:00.000Z`, latitude, longitude: 27.47, accuracyM: 6, confidence: 0.9,
+  capturedAt: `2026-11-29T10:${String(minute).padStart(2, "0")}:00.000Z`, latitude, longitude: 27.47, accuracyM: 6, confidence: 0.9, regions: [],
 });
 
 it("joins close consecutive sightings of one walk into a yellow line, in time order", () => {
@@ -14,6 +14,10 @@ it("joins close consecutive sightings of one walk into a yellow line, in time or
   const result = tactileLines([sighting(s1, 2, 42.5006), sighting(s1, 1, 42.5003), sighting(s1, 3, 42.5009)]);
   expect(result.lines).toEqual([[[42.5003, 27.47], [42.5006, 27.47], [42.5009, 27.47]]]);
   expect(result.spots).toEqual([]);
+});
+
+it("leaves sightings without GPS off the map", () => {
+  expect(tactileLines([{ ...sighting(s1, 1, 42.5), latitude: null, longitude: null, accuracyM: null }])).toEqual({ lines: [], spots: [] });
 });
 
 it("breaks the line at gaps over 60 m and never joins different walks", () => {

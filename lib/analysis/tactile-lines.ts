@@ -20,11 +20,11 @@ function metres(a: LatLon, b: LatLon) {
 /** Yellow map overlay for tactile paving seen by the AI. Straight lines between GPS fixes, not surveyed paving. */
 export function tactileLines(sightings: readonly TactileSighting[]): TactileLines {
   const sessions = new Map<string, TactileSighting[]>();
-  for (const sighting of sightings) sessions.set(sighting.sessionId, [...(sessions.get(sighting.sessionId) ?? []), sighting]);
+  for (const sighting of sightings) if (sighting.latitude !== null && sighting.longitude !== null) sessions.set(sighting.sessionId, [...(sessions.get(sighting.sessionId) ?? []), sighting]);
   const lines: LatLon[][] = [];
   const spots: LatLon[] = [];
   for (const group of sessions.values()) {
-    const points = [...group].sort((a, b) => a.capturedAt.localeCompare(b.capturedAt)).map((item): LatLon => [item.latitude, item.longitude]);
+    const points = [...group].sort((a, b) => a.capturedAt.localeCompare(b.capturedAt)).map((item): LatLon => [item.latitude!, item.longitude!]);
     let run: LatLon[] = [];
     const flush = () => { if (run.length >= 2) lines.push(run); else if (run.length === 1) spots.push(run[0]); run = []; };
     for (const point of points) {

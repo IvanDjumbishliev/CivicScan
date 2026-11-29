@@ -186,6 +186,8 @@ export const commands = {
   },
 
   async tactile(request: Request) {
+    const capture = new URL(request.url).searchParams.get("capture");
+    if (capture !== null) return reply({ sighting: repository().get("tactile", contract.id.parse(capture)) });
     const raw = new URL(request.url).searchParams.get("mode");
     const mode = raw === null ? "demo" : contract.mode.parse(raw);
     return reply(await tactileMap(repository().list("tactile", mode)));
@@ -244,8 +246,8 @@ export async function analyzeCapture(captureId: string): Promise<{ analysis: con
   const prior = existing();
   if (prior?.evidence) return { analysis: prior.evidence.image, report: prior, created: false };
   const provider = session.mode === "demo" ? demoProvider : liveProvider();
-  const { tactileConfidence, ...analysis } = await provider.analyze(required(db.image(captureId), "JPEG"));
-  if (tactileConfidence) saveTactileSighting(captureId, stored, session, tactileConfidence);
+  const { tactile, ...analysis } = await provider.analyze(required(db.image(captureId), "JPEG"));
+  if (tactile) saveTactileSighting(captureId, stored, session, tactile);
   if (!analysis.detected || analysis.confidence < 0.5) return { analysis, report: null, created: false };
   return db.transaction(() => {
     const capture = locateCapture(db, stored);
@@ -266,12 +268,15 @@ export async function analyzeCapture(captureId: string): Promise<{ analysis: con
 }
 
 /** Tactile paving is map context only (the yellow line), never a report. It needs a GPS match for the photo. */
-function saveTactileSighting(captureId: string, stored: Omit<contract.ImageCapture, "location">, session: contract.ScanSession, confidence: number) {
+function saveTactileSighting(captureId: string, stored: Omit<contract.ImageCapture, "location">, session: contract.ScanSession, { confidence, regions }: { confidence: number; regions: TactileSighting["regions"] }) {
   const db = repository();
   const located = locateCapture(db, stored);
-  if (!located.location) return;
-  const { latitude, longitude, accuracyM, timestamp } = located.location.sample;
-  const sighting: TactileSighting = { captureId, sessionId: session.id, mode: session.mode, capturedAt: stored.timestamp ?? timestamp, latitude, longitude, accuracyM, confidence };
+  // Without a GPS match the photo still gets its red outline on the scan page, but no map position.
+  const sample = located.location?.sample;
+  const sighting: TactileSighting = {
+    captureId, sessionId: session.id, mode: session.mode, capturedAt: stored.timestamp ?? sample?.timestamp ?? stored.receivedAt,
+    latitude: sample?.latitude ?? null, longitude: sample?.longitude ?? null, accuracyM: sample?.accuracyM ?? null, confidence, regions,
+  };
   db.save("tactile", captureId, session.mode, sighting);
 }
 

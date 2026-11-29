@@ -2,10 +2,11 @@ import { analysisResult, type AnalysisResult } from "@/lib/contracts";
 import { HttpError } from "@/lib/validation/http";
 import { analyzePixels } from "./heuristic";
 import { analyzeWithOllama, ollamaConfig } from "./ollama";
+import type { TactileRegion } from "./tactile";
 import { combineWithYolo, detectWithYolo, summarizeYolo, yoloConfig, type YoloConfig, type YoloSummary } from "./yolo";
 
-/** tactileConfidence: tactile paving recognised by YOLO (above its threshold), null if not seen or not checked. */
-export type ProviderResult = AnalysisResult & { tactileConfidence?: number | null };
+/** tactile: paving recognised by YOLO above its threshold, with where it is in the photo; null if not seen or not checked. */
+export type ProviderResult = AnalysisResult & { tactile?: { confidence: number; regions: TactileRegion[] } | null };
 
 export interface ImageProvider {
   analyze(jpeg: Uint8Array): Promise<ProviderResult>;
@@ -96,7 +97,11 @@ export function liveProvider(fetcher: typeof fetch = fetch): ImageProvider {
       }
       if (!yoloSummary) return base;
       const summary = await yoloSummary;
-      return { ...combineWithYolo(base, summary, baseFromOllama), tactileConfidence: summary?.tactile?.confidence ?? null };
+      const tactile = summary?.tactile ? {
+        confidence: summary.tactile.confidence,
+        regions: summary.tactiles.slice(0, 20).map((item) => ({ confidence: item.confidence, box: item.boxNormalized, polygon: item.polygonNormalized ?? null })),
+      } : null;
+      return { ...combineWithYolo(base, summary, baseFromOllama), tactile };
     },
   };
 }

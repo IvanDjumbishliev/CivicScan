@@ -5,6 +5,7 @@ POST /detect with a JPEG body (Content-Type: image/jpeg) returns JSON detections
   {"elapsedMs": 612.3, "imageWidthPx": 640, "imageHeightPx": 480,
    "detections": [{"model": "pothole", "class": "pothole", "confidence": 0.62,
                    "boxNormalized": [x1, y1, x2, y2]}]}
+Tactile detections also carry "polygonNormalized": [[x, y], ...], the segmentation outline.
 model is "pothole" (dronefreak/rdd2022-yolov8m, pothole class only) or "tactile"
 (GuideTWSI yolo11n_tactile, class "braille"). Detections down to MIN_CONF are returned;
 CivicScan applies its own thresholds. Models load once at startup and run on the CPU by default.
@@ -41,6 +42,20 @@ _warm = np.zeros((480, 640, 3), dtype=np.uint8)
 for _model, _classes in MODELS.values():
     _model.predict(_warm, device=DEVICE, verbose=False, classes=_classes)
 
+def simplify(outline, max_points=120):
+    """Segmentation outline (normalized x, y) reduced to at most max_points vertices, or None."""
+    if outline is None or len(outline) < 3:
+        return None
+    points = np.asarray(outline, dtype=np.float32).reshape(-1, 1, 2)
+    epsilon = 0.002
+    while len(points) > max_points:
+        points = cv2.approxPolyDP(points, epsilon, True)
+        epsilon *= 1.6
+    if len(points) < 3:
+        return None
+    return [[round(min(1.0, max(0.0, float(x))), 4), round(min(1.0, max(0.0, float(y))), 4)] for x, y in points.reshape(-1, 2)]
+
+
 app = FastAPI(title="CivicScan YOLO", docs_url=None, redoc_url=None)
 
 
@@ -63,13 +78,18 @@ async def detect(request: Request) -> dict:
     with _lock:  # one inference at a time keeps memory and CPU use predictable
         for name, (model, classes) in MODELS.items():
             result = model.predict(image, device=DEVICE, conf=MIN_CONF, verbose=False, classes=classes)[0]
-            for cls, conf, box in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(), result.boxes.xyxyn.tolist()):
-                detections.append({
+            outlines = result.masks.xyn if result.masks is not None else [None] * len(result.boxes)
+            for cls, conf, box, outline in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(), result.boxes.xyxyn.tolist(), outlines):
+                detection = {
                     "model": name,
                     "class": model.names[int(cls)],
                     "confidence": round(float(conf), 3),
                     "boxNormalized": [round(min(1.0, max(0.0, v)), 4) for v in box],
-                })
+                }
+                polygon = simplify(outline)
+                if polygon:
+                    detection["polygonNormalized"] = polygon
+                detections.append(detection)
     elapsed = (time.perf_counter() - started) * 1000
     return {"elapsedMs": round(elapsed, 1), "imageWidthPx": width, "imageHeightPx": height, "detections": detections}
 

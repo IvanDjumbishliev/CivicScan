@@ -34,6 +34,7 @@ When YOLO recognises tactile paving (≥ 0.75) on a photo that has a GPS match, 
 
 - It means "the AI saw tactile paving here", not "the paving is intact". Damage detection is not implemented.
 - Each run is snapped to walkable paths with the public OSM foot router (`CIVICSCAN_FOOT_ROUTER_URL`, default `https://routing.openstreetmap.de/routed-foot`; only sighting coordinates are sent). If routing fails or detours more than 2.5×, the run is drawn straight and dotted. Photos are triggered by distance changes, so gaps are expected.
+- On the scan page, the latest photo gets a red outline where tactile paving was found (the model's segmentation outline, `GET /api/tactile?capture=<id>`). The page keeps asking for about 3 minutes while a device photo is being checked. A photo without a GPS match is still outlined but not put on the map.
 - ESP32 photos are checked automatically (one at a time; a newer photo replaces one still waiting), so they extend the line without anyone tapping.
 - The schema lives in `lib/analysis/tactile.ts`, outside `lib/contracts`. It is a proposed addition to agree with the team before merging.
 
@@ -82,6 +83,7 @@ journalctl --user -u civic-tunnel | grep -o 'https://[a-z0-9-]*\.trycloudflare\.
 - The URL changes every time the tunnel restarts. For a fixed URL, use a named tunnel on a Cloudflare account and domain.
 - ESP32: set `CIVIC_API_URL` to the tunnel URL and `CIVIC_ROOT_CA` to the GTS Root R4 PEM (`/etc/ssl/certs/GTS_Root_R4.pem`), keep the device token, and reflash.
 - Anyone with the URL can open the app. Device uploads still need the device token. Stop the tunnel when not testing: `systemctl --user stop civic-tunnel`.
+- After `git pull`, rebuild from clean (`rm -rf .next && npm run build`): an incremental build can keep a stale page cache whose HTML points at deleted scripts ("Application error: a client-side exception").
 - Same-origin checks accept the `X-Forwarded-Proto`/`Host` that the tunnel forwards (`lib/validation/http.ts`).
 
 ## Licences

@@ -11,11 +11,20 @@ export const tactileSighting = z.object({
   sessionId: id,
   mode,
   capturedAt: timestamp,
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
-  accuracyM: z.number().nonnegative(),
+  /** null when the photo had no GPS match: it is outlined on the scan page but not drawn on the map. */
+  latitude: z.number().min(-90).max(90).nullable(),
+  longitude: z.number().min(-180).max(180).nullable(),
+  accuracyM: z.number().nonnegative().nullable(),
   confidence: z.number().min(0).max(1),
+  /** Where in the photo the paving was found (normalized 0..1), for the red outline on the scan page. */
+  regions: z.array(z.object({
+    confidence: z.number().min(0).max(1),
+    box: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1)]),
+    polygon: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).max(200).nullable(),
+  })).max(20).default([]),
 });
+export type TactileRegion = TactileSighting["regions"][number];
+export const tactileCaptureResponse = z.object({ sighting: tactileSighting.nullable() });
 const latLon = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)]);
 /** A drawn run of tactile paving. snapped=true: follows walkable OpenStreetMap paths; false: straight between fixes. */
 export const tactilePath = z.object({ points: z.array(latLon).min(2).max(5000), snapped: z.boolean() });

@@ -8,7 +8,7 @@ const config = { url: "http://yolo.test", timeoutMs: 1000 };
 const full = [0, 0, 1, 1] as [number, number, number, number];
 const response = (detections: YoloResponse["detections"]): YoloResponse => ({ elapsedMs: 120, imageWidthPx: 640, imageHeightPx: 480, detections });
 const pothole = (confidence: number, box: [number, number, number, number] = [0.1, 0.5, 0.3, 0.7]) => ({ model: "pothole" as const, class: "pothole", confidence, boxNormalized: box });
-const tactile = (confidence: number) => ({ model: "tactile" as const, class: "braille", confidence, boxNormalized: full });
+const tactile = (confidence: number) => ({ model: "tactile" as const, class: "braille", confidence, boxNormalized: full, polygonNormalized: [[0.1, 0.2], [0.9, 0.2], [0.5, 0.9]] as [number, number][] });
 const ollamaAnswer = (content: object) => new Response(JSON.stringify({ message: { content: JSON.stringify(content) } }));
 const surfaceFinding = { detected: true, category: "damaged-sidewalk", confidence: 0.8, severity: "moderate", explanation: "Raised bumps across the slabs." };
 
@@ -54,7 +54,7 @@ it("rejects malformed or failed service responses", async () => {
 });
 
 it("applies thresholds and ignores pothole boxes lying on tactile paving", () => {
-  expect(summarizeYolo(response([pothole(0.49), tactile(0.7)]))).toEqual({ pothole: null, tactile: null, ignoredOnTactile: 0 });
+  expect(summarizeYolo(response([pothole(0.49), tactile(0.7)]))).toEqual({ pothole: null, tactile: null, tactiles: [], ignoredOnTactile: 0 });
   const onPaving = summarizeYolo(response([pothole(0.71, [0.2, 0, 1, 1]), tactile(0.9)]));
   expect(onPaving.pothole).toBeNull();
   expect(onPaving.ignoredOnTactile).toBe(1);
@@ -66,7 +66,7 @@ it("a YOLO pothole creates a detection even when Ollama saw nothing, and keeps O
   process.env.CIVICSCAN_OLLAMA_MODEL = "gemma3:4b";
   const result = await liveProvider(services(async () => new Response(JSON.stringify(response([pothole(0.97)]))))).analyze(await jpeg());
   expect(result).toMatchObject({ detected: true, category: "pothole", confidence: 0.85 });
-  expect(result.tactileConfidence).toBeNull();
+  expect(result.tactile).toBeNull();
   expect(result.explanation).toMatch(/pothole 0\.97.*The surface looks intact/);
 });
 
@@ -77,7 +77,7 @@ it("intact tactile paving never produces a reportable result", async () => {
   const result = await liveProvider(services(yolo, async () => ollamaAnswer(surfaceFinding))).analyze(await jpeg());
   expect(result.detected).toBe(false);
   expect(result.explanation).toMatch(/Tactile paving recognised \(0\.94.*not a defect.*damage check: unavailable/);
-  expect(result.tactileConfidence).toBe(0.94);
+  expect(result.tactile).toEqual({ confidence: 0.94, regions: [{ confidence: 0.94, box: [0, 0, 1, 1], polygon: [[0.1, 0.2], [0.9, 0.2], [0.5, 0.9]] }] });
 });
 
 it("falls back to Ollama on a YOLO timeout and never claims no defect", async () => {
@@ -100,7 +100,7 @@ it("falls back to the pixel heuristic when both YOLO and Ollama fail", async () 
 
 it("does not report an obstacle that the base model sees on recognised tactile paving", () => {
   const base: AnalysisResult = { detected: true, category: "accessibility-obstacle", confidence: 0.85, severity: { level: "high", confidence: 0.5, explanation: "x" }, explanation: "Raised circular patterns." };
-  const result = combineWithYolo(base, { pothole: null, tactile: tactile(0.94), ignoredOnTactile: 0 }, true);
+  const result = combineWithYolo(base, { pothole: null, tactile: tactile(0.94), tactiles: [tactile(0.94)], ignoredOnTactile: 0 }, true);
   expect(result.detected).toBe(false);
   expect(result.explanation).toMatch(/not turned into a report.*Raised circular patterns/);
 });
