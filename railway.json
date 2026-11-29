@@ -4,6 +4,7 @@
     "builder": "DOCKERFILE"
   },
   "deploy": {
+    "startCommand": "sh scripts/start-railway.sh",
     "healthcheckPath": "/api/health",
     "healthcheckTimeout": 60,
     "numReplicas": 1,

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { GET as health } from "@/app/api/health/route";
 import { POST as analyze } from "@/app/api/analyze/route";
@@ -15,14 +16,15 @@ import { GET as session } from "@/app/api/sessions/[id]/route";
 import { POST as stopSession } from "@/app/api/sessions/[id]/stop/route";
 import { GET as streetContext } from "@/app/api/street-context/route";
 import { POST as telemetry } from "@/app/api/telemetry/route";
-import { repository } from "@/lib/database";
+import { openRepository, repository } from "@/lib/database";
 import { projectsResponse } from "@/lib/impact/projects";
+import { requireRailwayDemoSeed } from "@/lib/public-demo/railway";
 import { publicDemoReports, seedDemo } from "@/lib/public-demo/reports";
 
 vi.mock("@/lib/database", async (importOriginal) => {
   const database = await importOriginal<typeof import("@/lib/database")>();
   const memory = database.openRepository(":memory:");
-  return { ...database, repository: () => memory };
+  return { ...database, repository: vi.fn(() => memory) };
 });
 
 const db = repository();
@@ -131,4 +133,68 @@ it("keeps private local GPS, capture reads and live reports accessible as before
   const data = await (await session(request("/api/sessions/private-session"), context("private-session"))).json();
   expect(data).toMatchObject({ location: privateLocation });
   expect((await capture(request("/api/captures/private-capture"), context("private-capture"))).status).toBe(200);
+});
+
+it("reports public readiness only after the fixture transaction has run", async () => {
+  const empty = openRepository(":memory:");
+  vi.mocked(repository).mockReturnValueOnce(empty);
+  const pending = await health();
+  expect(pending.status).toBe(503);
+  expect(await pending.json()).toMatchObject({ error: { code: "public_demo_seed_missing" } });
+  seedDemo(empty, true);
+  seedDemo(empty, true);
+  vi.mocked(repository).mockReturnValueOnce(empty);
+  const ready = await health();
+  expect(ready.status).toBe(200);
+  expect(publicDemoReports(empty)).toHaveLength(6);
+});
+
+it("requires the explicit public mode and mounted path for the Railway seed", () => {
+  const valid = {
+    CIVICSCAN_PUBLIC_DEMO: "true",
+    CIVICSCAN_DB_PATH: "/data/civicscan.sqlite",
+    RAILWAY_VOLUME_MOUNT_PATH: "/data",
+  };
+  expect(() => requireRailwayDemoSeed(valid)).not.toThrow();
+  expect(() => requireRailwayDemoSeed({ ...valid, CIVICSCAN_PUBLIC_DEMO: "false" })).toThrow("CIVICSCAN_PUBLIC_DEMO=true");
+  expect(() => requireRailwayDemoSeed({ ...valid, RAILWAY_VOLUME_MOUNT_PATH: undefined })).toThrow("mounted at /data");
+  expect(() => requireRailwayDemoSeed({ ...valid, CIVICSCAN_DB_PATH: "data/civicscan.sqlite" })).toThrow("/data/civicscan.sqlite");
+});
+
+it("guides an authorized local user from an unregistered board to phone-only GPS and pixel analysis", async () => {
+  vi.stubEnv("CIVICSCAN_PUBLIC_DEMO", "false");
+  vi.stubEnv("CIVICSCAN_ANALYSIS_ENABLED", "true");
+  vi.stubEnv("CIVICSCAN_OLLAMA_MODEL", "");
+  const fetch = vi.fn().mockRejectedValue(new Error("No provider request expected"));
+  vi.stubGlobal("fetch", fetch);
+  const post = (path: string, payload: unknown) => new Request(`http://localhost${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+
+  const missing = await createSession(post("/api/sessions", { mode: "live", deviceId: "civicscan-001" }));
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toMatchObject({ error: {
+    code: "not_found", message: expect.stringMatching(/not registered on this server.*clear Device ID/i),
+  } });
+
+  const result = await createSession(post("/api/sessions", { mode: "live" }));
+  expect(result.status).toBe(201);
+  const { session: { id } } = await result.json();
+  const time = new Date().toISOString();
+  expect((await uploadLocation(post("/api/locations", { ...privateLocation, timestamp: time, sessionId: id }))).status).toBe(201);
+
+  const form = new FormData();
+  const jpeg = new Uint8Array(await readFile("public/demo-evidence.jpg"));
+  form.set("image", new Blob([jpeg], { type: "image/jpeg" }), "demo-evidence.jpg");
+  form.set("sessionId", id);
+  form.set("timestamp", time);
+  const uploaded = await upload(new Request("http://localhost/api/captures", { method: "POST", body: form }));
+  expect(uploaded.status).toBe(201);
+  const { capture: photo } = await uploaded.json();
+  expect(photo.location).toMatchObject({ sample: privateLocation });
+  const analyzed = await analyze(post("/api/analyze", { captureId: photo.id }));
+  expect([200, 201]).toContain(analyzed.status);
+  expect(await analyzed.json()).toMatchObject({ analysis: { explanation: expect.stringContaining("Prototype pixel heuristic") } });
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await stopSession(post(`/api/sessions/${id}/stop`, {}), context(id))).status).toBe(200);
 });

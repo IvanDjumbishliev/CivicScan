@@ -7,7 +7,7 @@ import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact"
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
 import { publicDemoEnabled } from "@/lib/public-demo/mode";
-import { publicDemoReports } from "@/lib/public-demo/reports";
+import { publicDemoReports, publicDemoSeedReady } from "@/lib/public-demo/reports";
 import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
 
 function ensureActive(session: contract.ScanSession) {
@@ -22,7 +22,12 @@ function reportLocation(capture: contract.ImageCapture | null) {
 }
 
 export const commands = {
-  health: () => reply({ status: "ok", schemaVersion: 1 }),
+  health() {
+    if (publicDemoEnabled() && !publicDemoSeedReady(repository())) {
+      throw new HttpError(503, "public_demo_seed_missing", "The public demo is waiting for its synthetic fixtures.");
+    }
+    return reply({ status: "ok", schemaVersion: 1 });
+  },
 
   async register(request: Request) {
     const input = await json(request, contract.registration);
@@ -62,7 +67,10 @@ export const commands = {
     const db = repository();
     return db.transaction(() => {
       if (input.deviceId) {
-        const device = required(db.get("device", input.deviceId), "Device");
+        const device = db.get("device", input.deviceId);
+        if (!device) {
+          throw new HttpError(404, "not_found", `Device “${input.deviceId}” is not registered on this server. Register it here or clear Device ID for a phone-only scan.`);
+        }
         if (device.mode !== input.mode) throw new HttpError(409, "mode_mismatch", "Device and session must use the same mode");
         if (activeSession(db, device.id)) throw new HttpError(409, "device_busy", "Device already has an active session");
       }

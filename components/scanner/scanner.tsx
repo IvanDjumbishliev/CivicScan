@@ -374,6 +374,7 @@ export function Scanner() {
         <details className="hardware">
           <summary className="inline"><Cpu size={16} aria-hidden="true" /> ESP32-CAM (optional)</summary>
           <label>Device ID<input value={deviceId} onChange={(event) => setDeviceId(event.target.value)} disabled={busy || !!activeId} placeholder="e.g. civicscan-001" maxLength={80} /></label>
+          <p className="small">Leave Device ID blank for a phone-only scan. Hardware must be registered on this server.</p>
           {deviceId.trim() && <label className="check"><input type="checkbox" checked={cameraConsent} onChange={(event) => setCameraConsent(event.target.checked)} disabled={!!activeId || busy} /> Allow event-triggered device photos</label>}
           {device && <dl className="details-grid">
             <div><dt>Distance</dt><dd>{sample?.reading.distanceMm == null ? "—" : `${fmt(sample.reading.distanceMm)} mm`}</dd></div>

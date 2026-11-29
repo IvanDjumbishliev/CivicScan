@@ -54,3 +54,7 @@ export function publicDemoReports(db: Repository) {
   // Return canonical fixtures only. An existing database record cannot supply public text, GPS or evidence.
   return publicFixtures.filter(({ id }) => seeded.has(id));
 }
+
+export function publicDemoSeedReady(db: Repository) {
+  return publicDemoReports(db).length === publicFixtures.length;
+}
