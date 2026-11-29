@@ -50,6 +50,7 @@ const system = [
   "pothole = a hole or depression in asphalt or a road surface; uneven-road = ruts or raised or sunken road sections;",
   "damaged-sidewalk = on a footpath or tiled/slab pavement: a cracked, broken, chipped, sunken or missing tile or slab, or a break in an otherwise regular tile pattern;",
   "accessibility-obstacle = something blocking the walking line or at head height; other = any other defect.",
+  "A hand, face or person close to the camera is not a barrier. If the photo shows no walking surface and no object in the walking line, for example only a hand, a bare wall or ceiling, or a screen, detected must be false.",
   "First write the explanation, then decide. detected must be true whenever your explanation describes a hole, crack, broken or uneven surface or an obstacle, and false when the surface looks intact or the image is too dark, blurry or unclear. Do not guess.",
   "confidence is 0 to 1. severity is low, moderate or high. explanation is one or two plain sentences describing what is visible.",
   "Do not estimate dimensions, identify people or vehicles, or infer traffic.",
