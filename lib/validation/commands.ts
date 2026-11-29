@@ -6,6 +6,7 @@ import { detectCandidate } from "@/lib/sensors/candidate";
 import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact";
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
+import type { TactileSighting } from "@/lib/analysis/tactile";
 import { HttpError, json, readBody, reply, required, requireDevice } from "./http";
 
 function ensureActive(session: contract.ScanSession) {
@@ -170,6 +171,12 @@ export const commands = {
     return reply({ reports: repository().list("report", mode) });
   },
 
+  tactile(request: Request) {
+    const raw = new URL(request.url).searchParams.get("mode");
+    const mode = raw === null ? "demo" : contract.mode.parse(raw);
+    return reply({ sightings: repository().list("tactile", mode) });
+  },
+
   async createReport(request: Request) {
     const input = await json(request, contract.reportInput);
     const db = repository();
@@ -210,7 +217,16 @@ export const commands = {
     const prior = existing();
     if (prior?.evidence) return reply({ analysis: prior.evidence.image, report: prior });
     const provider = session.mode === "demo" ? demoProvider : liveProvider();
-    const analysis = await provider.analyze(required(db.image(captureId), "JPEG"));
+    const { tactileConfidence, ...analysis } = await provider.analyze(required(db.image(captureId), "JPEG"));
+    if (tactileConfidence) {
+      // Tactile paving is map context only (yellow line), never a report; it needs a GPS match.
+      const located = locateCapture(db, stored);
+      if (located.location) {
+        const { latitude, longitude, accuracyM, timestamp } = located.location.sample;
+        const sighting: TactileSighting = { captureId, sessionId: session.id, mode: session.mode, capturedAt: stored.timestamp ?? timestamp, latitude, longitude, accuracyM, confidence: tactileConfidence };
+        db.save("tactile", captureId, session.mode, sighting);
+      }
+    }
     if (!analysis.detected || analysis.confidence < 0.5) return reply({ analysis, report: null });
     return db.transaction(() => {
       const capture = locateCapture(db, stored);

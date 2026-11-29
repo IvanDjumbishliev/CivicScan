@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Device, ImageCapture, InfrastructureReport, LocationSample, ReadingEvidence, ScanSession } from "@/lib/contracts";
+import type { TactileSighting } from "@/lib/analysis/tactile";
 
 type Records = {
   device: Device;
@@ -10,6 +11,8 @@ type Records = {
   location: LocationSample;
   capture: Omit<ImageCapture, "location">;
   report: InfrastructureReport;
+  /** Tactile paving seen by the local YOLO model; test output, never a report. */
+  tactile: TactileSighting;
 };
 type Kind = keyof Records;
 

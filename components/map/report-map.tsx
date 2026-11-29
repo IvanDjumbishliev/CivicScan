@@ -7,6 +7,10 @@ import type { PublicProject } from "@/lib/impact/projects";
 import { barrierLabel, severityShapeSvg } from "@/components/ui/severity";
 import { projectLabel, projectShapeSvg, shortTitle } from "@/components/projects/project-panel";
 import { Schematic } from "./schematic";
+import { tactileLines } from "./trails";
+import type { TactileSighting } from "@/lib/analysis/tactile";
+
+const trailColor = "#facc15";
 
 // Marks the selected marker for both sighted users (white ring) and assistive technology (aria-pressed).
 function markSelected(marker: Marker, active: boolean) {
@@ -20,11 +24,14 @@ type Props = {
   reports: InfrastructureReport[]; selected?: string; onSelect: (id: string) => void; describedBy?: string;
   /** Optional public procurement layer, drawn with its own marker shape and selection. */
   projects?: PublicProject[]; selectedProject?: string; onSelectProject?: (id: string) => void;
+  /** Tactile paving seen by the AI, drawn as a yellow layer under the markers. */
+  tactile?: TactileSighting[];
 };
 
 const noProjects: PublicProject[] = [];
+const noTactile: TactileSighting[] = [];
 
-export function ReportMap({ reports, selected, onSelect, describedBy, projects = noProjects, selectedProject, onSelectProject }: Props) {
+export function ReportMap({ reports, selected, onSelect, describedBy, projects = noProjects, selectedProject, onSelectProject, tactile = noTactile }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const layer = useRef<LayerGroup | null>(null);
@@ -84,6 +91,15 @@ export function ReportMap({ reports, selected, onSelect, describedBy, projects =
     layer.current.clearLayers();
     markers.current.clear();
     projectMarkers.current.clear();
+    // Yellow layer, drawn first so markers stay on top: tactile paving the AI saw on located photos. A line
+    // joins consecutive sightings of one walk; a lone sighting is a short mark.
+    const paving = tactileLines(tactile);
+    for (const line of paving.lines) {
+      leaflet.polyline(line, { color: trailColor, weight: 7, opacity: 0.9, lineCap: "round" }).bindTooltip("Tactile paving seen by the AI (test output)").addTo(layer.current);
+    }
+    for (const spot of paving.spots) {
+      leaflet.circle(spot, { radius: 8, color: trailColor, weight: 5, fillColor: trailColor, fillOpacity: 0.6 }).bindTooltip("Tactile paving seen by the AI (test output)").addTo(layer.current);
+    }
     for (const report of points) {
       const popup = document.createElement("span");
       popup.textContent = report.title;
@@ -121,7 +137,7 @@ export function ReportMap({ reports, selected, onSelect, describedBy, projects =
     }
     const bounds: [number, number][] = [...points, ...projectPoints].map(({ location }) => [location!.latitude, location!.longitude]);
     if (bounds.length) map.current.fitBounds(leaflet.latLngBounds(bounds), { padding: [35, 35], maxZoom: 16, animate: false });
-  }, [leaflet, reports, projects]);
+  }, [leaflet, reports, projects, tactile]);
 
   return <div className="map-body">
     <div className={`leaflet-map-frame ${showTiles ? "" : "map-hidden"}`} aria-hidden={!showTiles}>

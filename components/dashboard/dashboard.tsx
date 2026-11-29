@@ -8,6 +8,7 @@ import { ReportMap } from "@/components/map/report-map";
 import { categoryLabel, fmt, percent } from "@/components/ui/labels";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
 import { useAllReports } from "@/components/ui/use-reports";
+import { useTactile } from "@/components/ui/use-tactile";
 import { useStreetProjects } from "@/components/ui/use-projects";
 import { ProjectLayerToggle, ProjectPanel } from "@/components/projects/project-panel";
 import { ReportCard } from "@/components/projects/report-card";
@@ -22,6 +23,7 @@ export function Dashboard() {
   const [categoryFilter, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
   const { reports, loading, error } = useAllReports();
+  const tactile = useTactile();
   const [showProjects, setShowProjects] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>();
   // Street lookups use every located report in this mode, not only the filtered ones, so filtering does not refetch.
@@ -46,9 +48,9 @@ export function Dashboard() {
     {!loading && summary.open > 0 && <p className="small">Open barriers only · ≈{fmt(summary.openAnnualPersonHours, 0)} person-hours lost a year (estimate)</p>}
     <div className="dash-grid">
       <section className="panel map-panel"><div className="panel-heading"><span className="tile-icon"><MapPin size={19} /></span><div><h2>Barrier map</h2><p id="map-help" className="sr-only">Select a marker, or Tab to it and press Enter, to open its details. Every marker is also listed in the priority queue.</p></div></div>
-        <ReportMap reports={filtered} selected={focused?.id} onSelect={setSelected} describedBy="map-help"
+        <ReportMap reports={filtered} tactile={tactile} selected={focused?.id} onSelect={setSelected} describedBy="map-help"
           projects={projects} selectedProject={selectedProject ?? projects[0]?.id} onSelectProject={setSelectedProject} />
-        <div className="map-controls"><SeverityLegend /><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectState.status === "ready" ? projectState.data.projects.length : undefined} /></div>
+        <div className="map-controls"><SeverityLegend /><p className="trail-legend"><span aria-hidden="true" style={{ display: "inline-block", width: 22, height: 5, borderRadius: 3, background: "#facc15", verticalAlign: "middle", marginRight: 6 }} />Yellow line: tactile paving the AI recognised on photos (test output; straight lines between GPS fixes, not whether it is intact).</p><ProjectLayerToggle checked={showProjects} onChange={setShowProjects} count={projectState.status === "ready" ? projectState.data.projects.length : undefined} /></div>
         {focused ? <ReportCard key={focused.id} report={focused} reports={reports} state={projectState} flags={flags} onClose={() => setSelected(undefined)} />
           : !loading && reports.length > 0 && <p className="map-hint">Click a marker for details.</p>}
       </section>

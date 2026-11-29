@@ -2,9 +2,13 @@ import { analysisResult, type AnalysisResult } from "@/lib/contracts";
 import { HttpError } from "@/lib/validation/http";
 import { analyzePixels } from "./heuristic";
 import { analyzeWithOllama, ollamaConfig } from "./ollama";
+import { combineWithYolo, detectWithYolo, summarizeYolo, yoloConfig, type YoloConfig, type YoloSummary } from "./yolo";
+
+/** tactileConfidence: tactile paving recognised by YOLO (above its threshold), null if not seen or not checked. */
+export type ProviderResult = AnalysisResult & { tactileConfidence?: number | null };
 
 export interface ImageProvider {
-  analyze(jpeg: Uint8Array): Promise<AnalysisResult>;
+  analyze(jpeg: Uint8Array): Promise<ProviderResult>;
 }
 
 export const demoProvider: ImageProvider = {
@@ -31,10 +35,28 @@ function describeOllamaFailure(problem: unknown) {
   return `Ollama gave no usable answer: ${problem.message.replace(/\s+/g, " ").slice(0, 200)}`;
 }
 
+/** Never rejects: a failed YOLO check resolves to null and is logged with the time taken. */
+async function runYolo(jpeg: Uint8Array, config: YoloConfig, fetcher: typeof fetch): Promise<YoloSummary | null> {
+  const startedAt = Date.now();
+  try {
+    const response = await detectWithYolo(jpeg, config, fetcher);
+    const summary = summarizeYolo(response);
+    console.info(`[analysis] YOLO answered in ${Date.now() - startedAt} ms (inference ${Math.round(response.elapsedMs)} ms): pothole ${summary.pothole?.confidence ?? "none"}, tactile ${summary.tactile?.confidence ?? "none"}.`);
+    return summary;
+  } catch (problem) {
+    const reason = problem instanceof Error && problem.name === "TimeoutError" ? `no response within ${config.timeoutMs / 1000} s`
+      : problem instanceof Error ? problem.message.replace(/\s+/g, " ").slice(0, 200) : String(problem).slice(0, 200);
+    console.warn(`[analysis] YOLO check failed after ${Date.now() - startedAt} ms: ${reason}. Using Ollama or the pixel heuristic only.`);
+    return null;
+  }
+}
+
 /**
  * Live analysis runs on this server; no image goes to a cloud service. With CIVICSCAN_OLLAMA_MODEL set,
  * a local Ollama vision model judges the photo. If Ollama is unreachable, slow or returns an invalid
  * answer, the local pixel heuristic answers instead, so analysis never depends on the model being up.
+ * With CIVICSCAN_YOLO_URL set, local YOLO detectors (scripts/yolo_service.py) also check for potholes
+ * and tactile paving; see lib/analysis/yolo.ts for how the results combine.
  * Set CIVICSCAN_ANALYSIS_ENABLED=false to turn analysis off.
  */
 export function liveProvider(fetcher: typeof fetch = fetch): ImageProvider {
@@ -42,6 +64,7 @@ export function liveProvider(fetcher: typeof fetch = fetch): ImageProvider {
     throw new HttpError(503, "analysis_unconfigured", "Image analysis is disabled on this server. You can submit a manual report.");
   }
   const ollama = ollamaConfig();
+  const yolo = yoloConfig();
   return {
     async analyze(jpeg) {
       let fallback: AnalysisResult;
@@ -55,16 +78,25 @@ export function liveProvider(fetcher: typeof fetch = fetch): ImageProvider {
       } catch {
         throw new HttpError(422, "analysis_failed", "The image could not be decoded for local analysis. Retry or submit a manual report.");
       }
-      if (!ollama) return fallback;
-      const startedAt = Date.now();
-      console.info(`[analysis] Asking Ollama (${ollama.model}); waiting up to ${ollama.timeoutMs / 1000} s.`);
-      try {
-        return await analyzeWithOllama(new Uint8Array(resized), ollama, fetcher);
-      } catch (problem) {
-        const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-        console.warn(`[analysis] ${describeOllamaFailure(problem)} (model ${ollama.model}, after ${seconds} s). Using the pixel heuristic.`);
-        return analysisResult.parse({ ...fallback, explanation: `${fallback.explanation} (Local AI unavailable; pixel heuristic used.)`.slice(0, 1000) });
+      // YOLO runs alongside Ollama; it is off unless CIVICSCAN_YOLO_URL is set.
+      const yoloSummary = yolo ? runYolo(new Uint8Array(resized), yolo, fetcher) : null;
+      let base = fallback;
+      let baseFromOllama = false;
+      if (ollama) {
+        const startedAt = Date.now();
+        console.info(`[analysis] Asking Ollama (${ollama.model}); waiting up to ${ollama.timeoutMs / 1000} s.`);
+        try {
+          base = await analyzeWithOllama(new Uint8Array(resized), ollama, fetcher);
+          baseFromOllama = true;
+        } catch (problem) {
+          const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+          console.warn(`[analysis] ${describeOllamaFailure(problem)} (model ${ollama.model}, after ${seconds} s). Using the pixel heuristic.`);
+          base = analysisResult.parse({ ...fallback, explanation: `${fallback.explanation} (Local AI unavailable; pixel heuristic used.)`.slice(0, 1000) });
+        }
       }
+      if (!yoloSummary) return base;
+      const summary = await yoloSummary;
+      return { ...combineWithYolo(base, summary, baseFromOllama), tactileConfidence: summary?.tactile?.confidence ?? null };
     },
   };
 }
