@@ -35,11 +35,13 @@ export type PriorityConfig = {
 
 /**
  * Team-chosen weights, not a validated model. Accessibility for people navigating without sight
- * leads, physical severity follows, and disruption (time lost) is secondary. Confidence values are
- * reported separately and never change the score.
+ * leads and physical severity follows. Time lost (people per day × delay) is no longer part of the score
+ * or shown anywhere: the team found the estimate meaningless. Its weight is 0, and the stored assumption
+ * fields stay only so existing reports remain valid. Confidence values are reported separately and never
+ * change the score.
  */
 export const defaultPriorityConfig: PriorityConfig = {
-  accessibility: 0.45, severity: 0.40, time: 0.15, annualMinutesAtMaximum: 73000,
+  accessibility: 0.53, severity: 0.47, time: 0, annualMinutesAtMaximum: 73000,
   safetyFloor: { score: highPriorityThreshold, minimumAccessibility: 0.5 },
 };
 

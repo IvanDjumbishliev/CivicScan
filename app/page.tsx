@@ -32,7 +32,7 @@ export default function Home() {
     <section className="home-grid" aria-label="How CivicScan works">
       <article className="panel feature"><Footprints /><h2>Walk the street</h2><p>Scan a route on foot with phone GPS and an optional ESP32-CAM sensor, or file a manual report for a barrier you can see.</p></article>
       <article className="panel feature"><ClipboardCheck /><h2>Review the evidence</h2><p>Check each possible barrier against its photo, location and sensor reading before accepting it.</p></article>
-      <article className="panel feature"><ListOrdered /><h2>Prioritize improvements</h2><p>Rank barriers by accessibility impact first, then physical severity, with disruption as a secondary factor. Every assumption is visible and editable.</p></article>
+      <article className="panel feature"><ListOrdered /><h2>Prioritize improvements</h2><p>Rank barriers by accessibility impact first, then physical severity. Every assumption is visible and editable.</p></article>
     </section>
     <section className="panel barriers" aria-labelledby="barriers-heading">
       <div><h2 id="barriers-heading">Barriers CivicScan looks for</h2><p>Common obstacles for people walking with a long cane, a guide dog or low vision.</p></div>

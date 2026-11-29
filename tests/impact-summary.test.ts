@@ -10,34 +10,32 @@ const report = (status: Report["status"], level: Level = "moderate", assumptions
   ({ status, assumptions, severity: { level, confidence: 0.6, explanation: "Synthetic." }, impact: estimateImpact(assumptions, level) });
 /** A report whose stored score came from an earlier formula. */
 const withStoredPriority = (value: Report, priority: number): Report => ({ ...value, impact: { ...value.impact, priority } });
-const hours = estimateImpact(demoAssumptions, "moderate").annual.personHours;
-// Critical severity with accessibility 0.5 and demo traffic scores exactly the threshold (22.5 + 40 + 7.5).
+// Critical severity with accessibility 0.5 scores 74 (26.5 + 47), at or above the threshold.
 const atThreshold = { ...demoAssumptions, accessibility: 0.5 };
 
 describe("dashboard report summary", () => {
   it("returns zeros for empty data", () => {
-    expect(summarizeReports([])).toEqual({ total: 0, open: 0, resolved: 0, highPriorityOpen: 0, criticalOpen: 0, openAnnualPersonHours: 0 });
+    expect(summarizeReports([])).toEqual({ total: 0, open: 0, resolved: 0, highPriorityOpen: 0, criticalOpen: 0 });
   });
 
   it("counts pending and reviewed reports as open", () => {
     const summary = summarizeReports([report("pending"), report("reviewed")]);
     expect(summary).toMatchObject({ total: 2, open: 2, resolved: 0 });
-    expect(summary.openAnnualPersonHours).toBeCloseTo(hours * 2);
   });
 
   it("excludes resolved reports from every active-problem metric", () => {
     const summary = summarizeReports([report("resolved", "critical"), withStoredPriority(report("resolved", "critical"), 100)]);
-    expect(summary).toEqual({ total: 2, open: 0, resolved: 2, highPriorityOpen: 0, criticalOpen: 0, openAnnualPersonHours: 0 });
+    expect(summary).toEqual({ total: 2, open: 0, resolved: 2, highPriorityOpen: 0, criticalOpen: 0 });
   });
 
-  it("keeps time lost and high-priority counts consistent for mixed data", () => {
+  it("keeps high-priority counts consistent for mixed data", () => {
     const high = report("pending", "critical", atThreshold);
     const below = report("reviewed");
-    expect(currentPriority(high)).toBe(highPriorityThreshold);
+    expect(currentPriority(high)).toBeGreaterThanOrEqual(highPriorityThreshold);
     expect(currentPriority(below)).toBeLessThan(highPriorityThreshold);
     const summary = summarizeReports([high, below, report("resolved", "critical"), report("resolved")]);
     expect(summary).toMatchObject({ total: 4, open: 2, resolved: 2, highPriorityOpen: 1 });
-    expect(summary.openAnnualPersonHours).toBeCloseTo(hours * 2);
+    expect(summary).not.toHaveProperty("openAnnualPersonHours");
   });
 
   it("counts critical open barriers and ignores resolved critical ones", () => {

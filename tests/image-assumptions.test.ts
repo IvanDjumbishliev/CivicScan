@@ -11,6 +11,6 @@ it("gives photo reports a rubric-based accessibility default without inventing f
 });
 
 it("ranks a high-severity hole well above severity alone", () => {
-  expect(estimateImpact(imageAssumptions("pothole"), "high").priority).toBe(64);
-  expect(estimateImpact(imageAssumptions("damaged-sidewalk"), "moderate").priority).toBe(54);
+  expect(estimateImpact(imageAssumptions("pothole"), "high").priority).toBe(75);
+  expect(estimateImpact(imageAssumptions("damaged-sidewalk"), "moderate").priority).toBe(63);
 });

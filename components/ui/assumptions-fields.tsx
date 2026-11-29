@@ -2,9 +2,6 @@ import { useId } from "react";
 import type { Assumptions } from "@/lib/contracts";
 
 export const assumptionFields = [
-  { key: "peoplePerDay", label: "Affected people per day", max: 1e7, step: 1 },
-  { key: "delaySeconds", label: "Average delay (seconds)", max: 86400, step: "any" },
-  { key: "daysPerYear", label: "Affected days per year", max: 366, step: 1 },
   { key: "accessibility", label: "Accessibility impact (0–1)", max: 1, step: "any" },
   { key: "confidence", label: "Estimate confidence (0–1)", max: 1, step: "any" },
 ] as const;
@@ -30,9 +27,10 @@ export function AssumptionsFields({ values }: { values: Assumptions }) {
   </>;
 }
 
-export function readAssumptions(form: FormData): Assumptions {
-  return {
-    peoplePerDay: Number(form.get("peoplePerDay")), delaySeconds: Number(form.get("delaySeconds")),
-    daysPerYear: Number(form.get("daysPerYear")), accessibility: Number(form.get("accessibility")), confidence: Number(form.get("confidence")),
-  };
+/**
+ * Reads the editable assumptions. Time-lost inputs (people per day, delay, days per year) are no longer
+ * shown or scored; their stored values are carried over from `base` so the report still validates.
+ */
+export function readAssumptions(form: FormData, base: Assumptions): Assumptions {
+  return { ...base, accessibility: Number(form.get("accessibility")), confidence: Number(form.get("confidence")) };
 }

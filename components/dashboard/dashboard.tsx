@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, MapPin, ListFilter, OctagonAlert, ScanLine } from "lucide-react";
 import { category, level } from "@/lib/contracts";
 import { ReportMap } from "@/components/map/report-map";
-import { categoryLabel, fmt, percent } from "@/components/ui/labels";
+import { categoryLabel, percent } from "@/components/ui/labels";
 import { SyntheticTag } from "@/components/ui/synthetic-tag";
 import { useAllReports } from "@/components/ui/use-reports";
 import { useTactile } from "@/components/ui/use-tactile";
@@ -51,7 +51,6 @@ export function Dashboard() {
       <article className="panel metric"><span className="tile-icon warn"><AlertTriangle size={20} /></span><p>High priority ({highPriorityThreshold}+)</p><strong>{loading ? "—" : summary.highPriorityOpen}</strong></article>
       <article className="panel metric"><span className="tile-icon warn"><OctagonAlert size={20} /></span><p>Critical open barriers</p><strong>{loading ? "—" : summary.criticalOpen}</strong></article>
     </section>
-    {!loading && summary.open > 0 && <p className="small">Open barriers only · ≈{fmt(summary.openAnnualPersonHours, 0)} person-hours lost a year (estimate)</p>}
     <div className="dash-grid">
       <section className="panel map-panel"><div className="panel-heading"><span className="tile-icon"><MapPin size={19} /></span><div><h2>Barrier map</h2><p id="map-help" className="sr-only">Select a marker, or Tab to it and press Enter, to open its details. Every marker is also listed in the priority queue.</p></div></div>
         <ReportMap reports={filtered} tactile={tactile} selectedTactile={tactileRun?.id} onSelectTactile={chooseTactile} selected={focused?.id} onSelect={chooseReport} describedBy="map-help"
@@ -62,7 +61,7 @@ export function Dashboard() {
           : tactileRun ? <TactileCard key={tactileRun.id} run={tactileRun} sightings={tactile.sightings} onClose={() => setSelectedTactile(undefined)} />
           : !loading && reports.length > 0 && <p className="map-hint">Click a marker for details.</p>}
       </section>
-      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Accessibility {percent(defaultPriorityConfig.accessibility)} · Severity {percent(defaultPriorityConfig.severity)} · Disruption {percent(defaultPriorityConfig.time)}</p></div></div>
+      <section className="panel queue"><div className="panel-heading"><span className="tile-icon"><ListFilter size={19} /></span><div><h2>Priority queue</h2><p>Accessibility {percent(defaultPriorityConfig.accessibility)} · Severity {percent(defaultPriorityConfig.severity)}</p></div></div>
         <div className="filter-row"><label>Category<select value={categoryFilter} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{category.options.map((value) => <option value={value} key={value}>{categoryLabel[value]}</option>)}</select></label>
           <label>Severity<select value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">All severity levels</option>{level.options.map((value) => <option key={value} value={value}>{severityLabel[value]}</option>)}</select></label></div>
         <p className="result-count" role="status">{loading ? "" : `${filtered.length} of ${reports.length} · highest priority first`}</p>

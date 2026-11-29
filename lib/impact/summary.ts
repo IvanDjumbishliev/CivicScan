@@ -11,16 +11,12 @@ export type ReportSummary = {
   highPriorityOpen: number;
   /** Open reports with critical physical severity. */
   criticalOpen: number;
-  /** Estimated cumulative person-hours per year across open reports only. */
-  openAnnualPersonHours: number;
 };
 
 export const isOpen = (report: Pick<InfrastructureReport, "status">) => report.status !== "resolved";
 
 /**
- * Dashboard metrics. A resolved report no longer causes delay, so every
- * active-problem metric (high-priority count and annual time lost) uses open
- * reports only. "Reviewed" means a person checked the evidence; the problem is
+ * Dashboard metrics. Active-problem metrics (high-priority and critical counts) use open reports only. "Reviewed" means a person checked the evidence; the problem is
  * still present until the report is resolved. Priority uses the current formula, not the stored score.
  */
 export function summarizeReports(reports: readonly Pick<InfrastructureReport, "status" | "impact" | "assumptions" | "severity">[]): ReportSummary {
@@ -31,6 +27,5 @@ export function summarizeReports(reports: readonly Pick<InfrastructureReport, "s
     resolved: reports.length - open.length,
     highPriorityOpen: open.filter((report) => currentPriority(report) >= highPriorityThreshold).length,
     criticalOpen: open.filter((report) => report.severity.level === "critical").length,
-    openAnnualPersonHours: open.reduce((total, report) => total + report.impact.annual.personHours, 0),
   };
 }

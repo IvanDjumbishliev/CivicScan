@@ -79,7 +79,8 @@ describe("priority explanation", () => {
     const value = report();
     const html = render(ReportDetails, { report: value });
     const points = [...html.matchAll(/<b>(\d+) pts<\/b>/g)].map((match) => Number(match[1]));
-    expect(points).toHaveLength(3);
+    expect(points).toHaveLength(2);
+    expect(html).not.toMatch(/person-(hours|minutes|days)|Time lost|Disruption/);
     expect(points.reduce((a, b) => a + b, 0)).toBe(value.impact.priority);
     expect(html).toContain(`<b>${value.impact.priority} / 100</b>`);
     expect(html).toContain("Confidence is reported separately and does not change priority");
@@ -106,11 +107,10 @@ describe("priority explanation", () => {
     expect(render(Schematic, { reports: [stale], onSelect: () => {} })).toContain(`aria-label="${barrierLabel(stale)}"`);
   });
 
-  it("lists the safety minimum when it raises a critical barrier", () => {
+  it("scores a critical barrier with accessibility impact 0.5 at or above high priority without a time factor", () => {
     const assumptions = { ...demoAssumptions, peoplePerDay: 0, accessibility: 0.5 };
     const html = render(ReportDetails, { report: report({ severity: { level: "critical", confidence: 0.6, explanation: "Synthetic." }, assumptions, impact: estimateImpact(assumptions, "critical") }) });
-    expect(html).toContain("Safety minimum");
-    expect(html).toContain("<b>70 / 100</b>");
+    expect(html).toContain("<b>74 / 100</b>");
   });
 
   it("links the accessibility input to the labelled illustrative guide", () => {

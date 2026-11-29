@@ -25,21 +25,21 @@ describe("human impact", () => {
 });
 
 describe("accessibility-weighted priority", () => {
-  it("weights accessibility first, physical severity second and disruption last", () => {
+  it("weights accessibility first and physical severity second, with time lost removed", () => {
     const { accessibility, severity, time, annualMinutesAtMaximum, safetyFloor } = defaultPriorityConfig;
-    expect([accessibility, severity, time]).toEqual([0.45, 0.40, 0.15]);
+    expect([accessibility, severity, time]).toEqual([0.53, 0.47, 0]);
     expect(accessibility + severity + time).toBeCloseTo(1);
     expect(annualMinutesAtMaximum).toBe(73000);
     expect(safetyFloor).toEqual({ score: highPriorityThreshold, minimumAccessibility: 0.5 });
     expect(highPriorityThreshold).toBe(70);
   });
 
-  it("moves priority by 45 points between no and full accessibility impact", () => {
-    expect(priority({ accessibility: 1 }, "moderate") - priority({ accessibility: 0 }, "moderate")).toBe(45);
+  it("moves priority by 53 points between no and full accessibility impact", () => {
+    expect(priority({ accessibility: 1 }, "moderate") - priority({ accessibility: 0 }, "moderate")).toBe(53);
   });
 
   it("keeps a busy road defect with low accessibility impact below high priority", () => {
-    expect(priority({ peoplePerDay: 1000, delaySeconds: 60, accessibility: 0.3 }, "high")).toBe(59);
+    expect(priority({ peoplePerDay: 1000, delaySeconds: 60, accessibility: 0.3 }, "high")).toBe(51);
   });
 
   it("ranks a quiet accessibility hazard above a busy low-accessibility defect of the same severity", () => {
@@ -47,29 +47,36 @@ describe("accessibility-weighted priority", () => {
       .toBeGreaterThan(priority({ peoplePerDay: 1000, delaySeconds: 60, accessibility: 0.3 }, "high"));
   });
 
-  it("saturates disruption at 73,000 annual person-minutes", () => {
-    const atMaximum = { peoplePerDay: 2920, delaySeconds: 60, daysPerYear: 25 }; // 73,000 person-minutes
-    expect(estimateImpact({ ...emptyAssumptions, ...atMaximum }, "low").annual.personMinutes).toBe(73000);
-    expect(priority(atMaximum, "low")).toBe(25);
-    expect(priority({ ...atMaximum, daysPerYear: 250 }, "low")).toBe(25);
-    expect(priority({ ...atMaximum, daysPerYear: 24 }, "low")).toBe(24);
+  it("ignores time lost (people per day x delay) entirely", () => {
+    const busy = { peoplePerDay: 2920, delaySeconds: 60, daysPerYear: 250 };
+    expect(priority(busy, "low")).toBe(priority({}, "low"));
+    expect(explainPriority({ ...emptyAssumptions, ...busy }, "low").disruption.points).toBe(0);
   });
 
   it("stays within 0–100", () => {
-    expect(priority({}, "low")).toBe(10);
+    expect(priority({}, "low")).toBe(12);
     expect(priority({ peoplePerDay: 1e7, delaySeconds: 86400, daysPerYear: 366, accessibility: 1 }, "critical")).toBe(100);
   });
 });
 
 describe("critical safety minimum", () => {
+  // With the default weights a critical barrier with accessibility >= 0.5 already scores >= 70, so the
+  // floor mechanism is exercised with the former weights (which included time lost), where it still bites.
+  const legacy: PriorityConfig = { ...defaultPriorityConfig, accessibility: 0.45, severity: 0.40, time: 0.15 };
+
+  it("keeps critical barriers with accessibility impact of at least 0.5 at or above 70 by default", () => {
+    expect(priority({ accessibility: 0.5 }, "critical")).toBe(74);
+    expect(priority({ accessibility: 0.49 }, "critical")).toBe(73);
+  });
+
   it("raises critical barriers with accessibility impact of at least 0.5 to 70", () => {
-    expect(priority({ accessibility: 0.5 }, "critical")).toBe(70);
-    expect(explainPriority({ ...emptyAssumptions, accessibility: 0.5 }, "critical").safetyFloorPoints).toBeGreaterThan(0);
+    expect(priority({ accessibility: 0.5 }, "critical", legacy)).toBe(70);
+    expect(explainPriority({ ...emptyAssumptions, accessibility: 0.5 }, "critical", legacy).safetyFloorPoints).toBeGreaterThan(0);
   });
 
   it("does not apply just below the accessibility boundary", () => {
-    expect(priority({ accessibility: 0.49 }, "critical")).toBe(62);
-    expect(explainPriority({ ...emptyAssumptions, accessibility: 0.49 }, "critical").safetyFloorPoints).toBe(0);
+    expect(priority({ accessibility: 0.49 }, "critical", legacy)).toBe(62);
+    expect(explainPriority({ ...emptyAssumptions, accessibility: 0.49 }, "critical", legacy).safetyFloorPoints).toBe(0);
   });
 
   it.each(["low", "moderate", "high"] as const)("does not apply to %s severity", (level) => {
@@ -78,12 +85,12 @@ describe("critical safety minimum", () => {
   });
 
   it("never lowers a score already above 70", () => {
-    expect(priority({ accessibility: 1 }, "critical")).toBe(85);
+    expect(priority({ accessibility: 1 }, "critical")).toBe(100);
     expect(explainPriority({ ...emptyAssumptions, accessibility: 1 }, "critical").safetyFloorPoints).toBe(0);
   });
 
   it("is off when a custom configuration omits it", () => {
-    const withoutFloor: PriorityConfig = { ...defaultPriorityConfig, safetyFloor: undefined };
+    const withoutFloor: PriorityConfig = { ...legacy, safetyFloor: undefined };
     expect(priority({ accessibility: 0.5 }, "critical", withoutFloor)).toBe(63);
   });
 });
@@ -120,10 +127,9 @@ describe("explainPriority", () => {
 
   it("reports inputs and normalized weights for each factor", () => {
     const result = explainPriority(demoAssumptions, "moderate");
-    expect(result.accessibility).toMatchObject({ input: 0.6, weight: 0.45 });
-    expect(result.severity).toMatchObject({ input: 0.5, weight: 0.4 });
-    expect(result.disruption.input).toBeCloseTo(36500 / 73000);
-    expect(result.disruption.weight).toBeCloseTo(0.15);
+    expect(result.accessibility).toMatchObject({ input: 0.6, weight: 0.53 });
+    expect(result.severity).toMatchObject({ input: 0.5, weight: 0.47 });
+    expect(result.disruption).toMatchObject({ weight: 0, points: 0 });
     expect(result.priority).toBe(55);
   });
 });

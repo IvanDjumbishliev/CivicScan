@@ -40,7 +40,7 @@ export function ManualReport({ sessionId, captureId, location: given, onSaved, c
         mode: "live", sessionId, captureId: values.get("evidence") ? captureId : null,
         location: values.get("location") ? location : null, title: values.get("title"), description: values.get("description"),
         category: values.get("category"), severity: { level: values.get("severity"), confidence: 0.5, explanation: "Physical severity estimated by the reporter." },
-        assumptions: readAssumptions(values),
+        assumptions: readAssumptions(values, emptyAssumptions),
       }));
       form.reset();
       setSaved(report.id);

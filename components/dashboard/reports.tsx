@@ -28,7 +28,7 @@ function Editor({ report, onSave }: { report: InfrastructureReport; onSave: (rep
       const { report: updated } = await api(`/api/reports/${report.id}`, reportResponse, body({
         title: values.get("title"), description: values.get("description"), category: values.get("category"),
         status: values.get("status"), severity: { level: values.get("level"), explanation: values.get("explanation"), confidence: Number(values.get("severityConfidence")) },
-        assumptions: readAssumptions(values),
+        assumptions: readAssumptions(values, report.assumptions),
       }, "PATCH"));
       onSave(updated);
       setState({ busy: false, message: "Report saved.", error: false });
