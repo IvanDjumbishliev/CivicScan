@@ -14,11 +14,18 @@ export class HttpError extends Error {
 export function requireSameOrigin(request: Request) {
   const site = request.headers.get("origin") ?? refererOrigin(request.headers.get("referer"));
   if (site === null) return;
-  const expected = new URL(request.url);
+  const own = new URL(request.url);
   let actual: URL;
   try { actual = new URL(site); }
   catch { throw new HttpError(403, "cross_origin", "Request origin is not allowed"); }
-  if (actual.protocol !== expected.protocol || actual.host !== expected.host) {
+  // Behind an HTTPS tunnel or proxy (e.g. Cloudflare), the app itself is reached over plain http on
+  // localhost, so also accept the public scheme and host the proxy forwards. A cross-site page cannot
+  // set these headers without a CORS preflight, which this server never grants.
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0].trim();
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0].trim() ?? request.headers.get("host");
+  const allowed = [`${own.protocol}//${own.host}`];
+  if (forwardedProto && forwardedHost) allowed.push(`${forwardedProto}://${forwardedHost}`);
+  if (!allowed.includes(`${actual.protocol}//${actual.host}`)) {
     throw new HttpError(403, "cross_origin", "Request origin is not allowed");
   }
 }

@@ -23,6 +23,13 @@ it("accepts a same-origin Origin or Referer, from any scheme/host the request it
   expect(() => requireSameOrigin(request({ referer: "http://10.0.0.5:3000/scan" }))).not.toThrow();
 });
 
+it("accepts the public https origin forwarded by a tunnel or proxy, but not a different site", () => {
+  const tunnel = { host: "civic.trycloudflare.com", "x-forwarded-proto": "https" };
+  expect(() => requireSameOrigin(request({ ...tunnel, origin: "https://civic.trycloudflare.com" }))).not.toThrow();
+  expect(() => requireSameOrigin(request({ ...tunnel, origin: "https://evil.example" }))).toThrow(/not allowed/);
+  expect(() => requireSameOrigin(request({ ...tunnel, origin: "http://civic.trycloudflare.com" }))).toThrow(/not allowed/);
+});
+
 it("rejects a cross-site Origin or Referer, and an Origin that fails to parse as a URL", () => {
   expect(() => requireSameOrigin(request({ origin: "http://evil.example" }))).toThrow(/not allowed/);
   expect(() => requireSameOrigin(request({ referer: "http://evil.example/csrf.html" }))).toThrow(/not allowed/);

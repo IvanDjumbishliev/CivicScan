@@ -181,6 +181,13 @@ dd { color: var(--text); font-weight: 620; }
 .rubric ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .15rem; color: var(--muted); font-size: .875rem; }
 .rubric b { color: var(--text); margin-right: .3rem; }
 .evidence img { display: block; width: 100%; max-width: 570px; max-height: 340px; object-fit: contain; object-position: left; border-radius: 8px; }
+/* Photo plus red tactile outline: the frame shrinks to the image so the 0..1 SVG overlay lines up with it. */
+.evidence-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.evidence .evidence-frame img { width: auto; height: auto; max-width: min(570px, 100%); max-height: 340px; object-fit: fill; }
+.tactile-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tactile-outline polygon, .tactile-outline rect { fill: rgba(239, 68, 68, 0.18); stroke: #ef4444; stroke-width: 3px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.tactile-note { margin-top: 8px; }
+.tactile-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; border: 3px solid #ef4444; border-radius: 3px; }
 .error { color: #ffd4db; background: #3b2531; border: 1px solid #774756; border-radius: 7px; padding: .55rem .7rem; }
 .muted { color: var(--muted); }
 .break { overflow-wrap: anywhere; }

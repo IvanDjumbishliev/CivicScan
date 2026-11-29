@@ -6,7 +6,10 @@ import { detectCandidate } from "@/lib/sensors/candidate";
 import { estimateImpact, demoAssumptions, imageAssumptions } from "@/lib/impact";
 import { demoProvider, liveProvider } from "@/lib/analysis";
 import { nearbyReport } from "@/lib/analysis/fusion";
+import type { TactileSighting } from "@/lib/analysis/tactile";
+import { tactileMap } from "@/lib/analysis/tactile-route";
 import { HttpError, json, readBody, reply, required, requireDevice, requireSameOrigin } from "./http";
+import { latestOnlyQueue } from "./auto-check";
 
 function ensureActive(session: contract.ScanSession) {
   if (session.stoppedAt) throw new HttpError(409, "session_stopped", "The scan session has ended");
@@ -65,7 +68,9 @@ export const commands = {
       if (input.deviceId) {
         const device = required(db.get("device", input.deviceId), "Device");
         if (device.mode !== input.mode) throw new HttpError(409, "mode_mismatch", "Device and session must use the same mode");
-        if (activeSession(db, device.id)) throw new HttpError(409, "device_busy", "Device already has an active session");
+        // One device, one scan: a new scan (say, from another phone) takes the device over and ends the old one.
+        const previous = activeSession(db, device.id);
+        if (previous) db.save("session", previous.id, previous.deviceId ?? "", { ...previous, stoppedAt: now() });
       }
       const session = { ...input, id: crypto.randomUUID(), startedAt: now(), stoppedAt: null };
       db.save("session", session.id, session.deviceId ?? "", session);
@@ -151,7 +156,7 @@ export const commands = {
       throw new HttpError(415, "media_type", "Invalid JPEG envelope");
     }
     const db = repository();
-    return db.transaction(() => {
+    const { capture, autoCheck } = db.transaction(() => {
       const session = required(db.get("session", input.sessionId), "Session");
       if (input.deviceId) {
         requireDevice(request, session.mode);
@@ -162,8 +167,11 @@ export const commands = {
       const capture = { ...input, id: crypto.randomUUID(), bytes: bytes.length, receivedAt: now() };
       db.save("capture", capture.id, session.id, capture);
       db.saveImage(capture.id, bytes);
-      return reply({ capture: locateCapture(db, capture) }, 201);
+      return { capture: locateCapture(db, capture), autoCheck: session.mode === "live" && !!input.deviceId };
     });
+    // Device photos are checked on the server without a tap: the wearer should not have to use the phone.
+    if (autoCheck) autoChecks.push(capture.id);
+    return reply({ capture }, 201);
   },
 
   photo(_request: Request, id: string) {
@@ -175,6 +183,14 @@ export const commands = {
     const raw = new URL(request.url).searchParams.get("mode");
     const mode = raw === null ? "demo" : contract.mode.parse(raw);
     return reply({ reports: repository().list("report", mode) });
+  },
+
+  async tactile(request: Request) {
+    const capture = new URL(request.url).searchParams.get("capture");
+    if (capture !== null) return reply({ sighting: repository().get("tactile", contract.id.parse(capture)) });
+    const raw = new URL(request.url).searchParams.get("mode");
+    const mode = raw === null ? "demo" : contract.mode.parse(raw);
+    return reply(await tactileMap(repository().list("tactile", mode)));
   },
 
   async createReport(request: Request) {
@@ -213,32 +229,61 @@ export const commands = {
   async analyze(request: Request) {
     requireSameOrigin(request);
     const { captureId } = await json(request, contract.analyzeInput);
-    const db = repository();
-    const stored = required(db.get("capture", captureId), "Capture");
-    const session = required(db.get("session", stored.sessionId), "Session");
-    const existing = () => db.list("report", session.mode).find((report) => report.captureId === captureId && report.evidence);
-    const prior = existing();
-    if (prior?.evidence) return reply({ analysis: prior.evidence.image, report: prior });
-    const provider = session.mode === "demo" ? demoProvider : liveProvider();
-    const analysis = await provider.analyze(required(db.image(captureId), "JPEG"));
-    if (!analysis.detected || analysis.confidence < 0.5) return reply({ analysis, report: null });
-    return db.transaction(() => {
-      const capture = locateCapture(db, stored);
-      const candidate = capture.deviceId !== undefined && capture.sequence !== undefined
-        && (db.get("telemetry", `${session.id}/${capture.bootId ?? "legacy"}/${capture.sequence}`)?.candidate ?? false);
-      const report = makeReport({
-        mode: session.mode, title: analysis.category.replaceAll("-", " "),
-        description: session.mode === "demo" ? analysis.explanation
-          : `${analysis.explanation} Accessibility impact starts at the ${analysis.category.replaceAll("-", " ")} default (${imageAssumptions(analysis.category).accessibility}); footfall is unknown. Adjust after review.`.slice(0, 1000),
-        category: analysis.category, severity: analysis.severity, sessionId: session.id, captureId,
-        assumptions: session.mode === "demo" ? demoAssumptions : imageAssumptions(analysis.category), location: reportLocation(capture),
-      }, session.mode === "demo" ? "synthetic" : "image-analysis", { candidate, image: analysis, synchronization: capture.location });
-      const duplicate = existing() ?? nearbyReport(report, db.list("report", session.mode).filter((item) => item.evidence));
-      if (duplicate) return reply({ analysis, report: duplicate });
-      db.save("report", report.id, report.mode, report);
-      return reply({ analysis, report }, 201);
-    });
+    const { analysis, report, created } = await analyzeCapture(captureId);
+    return reply({ analysis, report }, created ? 201 : 200);
   },
 };
+
+/**
+ * Checks one stored photo and files a pending report when a barrier is found. Shared by POST
+ * /api/analyze and the automatic check of device photos.
+ */
+export async function analyzeCapture(captureId: string): Promise<{ analysis: contract.AnalysisResult; report: contract.InfrastructureReport | null; created: boolean }> {
+  const db = repository();
+  const stored = required(db.get("capture", captureId), "Capture");
+  const session = required(db.get("session", stored.sessionId), "Session");
+  const existing = () => db.list("report", session.mode).find((report) => report.captureId === captureId && report.evidence);
+  const prior = existing();
+  if (prior?.evidence) return { analysis: prior.evidence.image, report: prior, created: false };
+  const provider = session.mode === "demo" ? demoProvider : liveProvider();
+  const { tactile, ...analysis } = await provider.analyze(required(db.image(captureId), "JPEG"));
+  if (tactile) saveTactileSighting(captureId, stored, session, tactile);
+  if (!analysis.detected || analysis.confidence < 0.5) return { analysis, report: null, created: false };
+  return db.transaction(() => {
+    const capture = locateCapture(db, stored);
+    const candidate = capture.deviceId !== undefined && capture.sequence !== undefined
+      && (db.get("telemetry", `${session.id}/${capture.bootId ?? "legacy"}/${capture.sequence}`)?.candidate ?? false);
+    const report = makeReport({
+      mode: session.mode, title: analysis.category.replaceAll("-", " "),
+      description: session.mode === "demo" ? analysis.explanation
+        : `${analysis.explanation} Accessibility impact starts at the ${analysis.category.replaceAll("-", " ")} default (${imageAssumptions(analysis.category).accessibility}); footfall is unknown. Adjust after review.`.slice(0, 1000),
+      category: analysis.category, severity: analysis.severity, sessionId: session.id, captureId,
+      assumptions: session.mode === "demo" ? demoAssumptions : imageAssumptions(analysis.category), location: reportLocation(capture),
+    }, session.mode === "demo" ? "synthetic" : "image-analysis", { candidate, image: analysis, synchronization: capture.location });
+    const duplicate = existing() ?? nearbyReport(report, db.list("report", session.mode).filter((item) => item.evidence));
+    if (duplicate) return { analysis, report: duplicate, created: false };
+    db.save("report", report.id, report.mode, report);
+    return { analysis, report, created: true };
+  });
+}
+
+/** Tactile paving is map context only (the yellow line), never a report. It needs a GPS match for the photo. */
+function saveTactileSighting(captureId: string, stored: Omit<contract.ImageCapture, "location">, session: contract.ScanSession, { confidence, regions }: { confidence: number; regions: TactileSighting["regions"] }) {
+  const db = repository();
+  const located = locateCapture(db, stored);
+  // Without a GPS match the photo still gets its red outline on the scan page, but no map position.
+  const sample = located.location?.sample;
+  const sighting: TactileSighting = {
+    captureId, sessionId: session.id, mode: session.mode, capturedAt: stored.timestamp ?? sample?.timestamp ?? stored.receivedAt,
+    latitude: sample?.latitude ?? null, longitude: sample?.longitude ?? null, accuracyM: sample?.accuracyM ?? null, confidence, regions,
+  };
+  db.save("tactile", captureId, session.mode, sighting);
+}
+
+/** Device photos can arrive every few seconds while one check takes ~6 s, so only the newest waiting photo is checked next. */
+const autoChecks = latestOnlyQueue(async (captureId) => {
+  const { analysis, report, created } = await analyzeCapture(captureId);
+  console.info(`[auto-check] ${captureId}: ${analysis.detected ? analysis.category : "nothing found"}${report ? created ? `, new report ${report.id}` : `, same as report ${report.id}` : ""}`);
+}, (captureId, problem) => console.warn(`[auto-check] ${captureId} failed: ${problem instanceof Error ? problem.message : String(problem)}`));
 
 export const routeId = z.object({ id: contract.id });

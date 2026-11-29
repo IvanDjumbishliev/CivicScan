@@ -8,7 +8,7 @@ Local base URL is `http://localhost:3000`. Requests use JSON except JPEG upload.
 | POST `/api/devices/register` | `{id,name,mode}` | `{device}` (201 new, 200 existing) |
 | POST `/api/devices/heartbeat` | `{deviceId,uptimeMs,capabilities:{distance,motion,camera}}` | `{device}` |
 | GET `/api/devices/active-session?deviceId=ID` | Device ID | `{session}` with null when idle |
-| POST `/api/sessions` | `{mode,deviceId?,cameraAllowed?}` | `{session}` (201). Device assignment and device camera are optional |
+| POST `/api/sessions` | `{mode,deviceId?,cameraAllowed?}` | `{session}` (201). Device assignment and device camera are optional. Starting a scan for a device that already has one stops the old scan |
 | GET `/api/sessions/:id` | Session ID | `{session,device,latest,candidate,capture,location}`; nullable evidence |
 | POST `/api/sessions/:id/stop` | Session ID | `{session}`; retry returns the original stop time |
 | POST `/api/telemetry` | `{schemaVersion:1,deviceId,sessionId,bootId?,readings}` | `{accepted,latest}`; accepted excludes duplicate sequences |
@@ -21,7 +21,7 @@ Local base URL is `http://localhost:3000`. Requests use JSON except JPEG upload.
 | GET `/api/reports/:id` | Report ID | `{report}` |
 | PATCH `/api/reports/:id` | Any of `title,description,category,severity,assumptions,location,status` | `{report}` with recalculated impact |
 
-Live registration, heartbeat, session lookup, telemetry, and device-sourced JPEG upload require `Authorization: Bearer <CIVICSCAN_DEVICE_TOKEN>`. Begin with registration, heartbeat, then poll active-session. Demo devices use the same API. IDs cannot switch modes. The phone owns session start/stop and location posting. Device capture requires an assigned active session and live consent for device photos.
+Live registration, heartbeat, session lookup, telemetry, and device-sourced JPEG upload require `Authorization: Bearer <CIVICSCAN_DEVICE_TOKEN>`. Begin with registration, heartbeat, then poll active-session. Demo devices use the same API. IDs cannot switch modes. The phone owns session start/stop and location posting. Device capture requires an assigned active session and live consent for device photos. Live device photos are checked automatically on the server, one at a time; while a check runs only the newest waiting photo is kept. Repeated reports of one category within 60 s of one scan are merged.
 
 Multipart requires `image` with type `image/jpeg`, `sessionId`, and optional `timestamp`, `deviceId`, `bootId`, `uptimeMs` and `sequence`. Omit timestamps when unknown. The configured JPEG limit defaults to 1 MiB. Body processing is bounded, and aggregate body limits may also be set at a reverse proxy.
 

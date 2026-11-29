@@ -14,6 +14,7 @@ import { useAllReports } from "@/components/ui/use-reports";
 import { ManualReport } from "./manual-report";
 import { beep, unlockBeeper } from "./beeper";
 import { locationFrom, trackGps } from "./gps-tracking";
+import { TactilePhoto } from "./tactile-photo";
 
 const activeScanKey = "civicscan.activeScan";
 
@@ -364,8 +365,7 @@ export function Scanner() {
         <p className="small">Photograph the surface only. Keep faces and plates out of frame. A gallery photo is placed at your current GPS position, not where it was taken.</p>
 
         {detail?.capture && <div className="evidence">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img alt="Latest photo of the surface" src={`/api/captures/${detail.capture.id}`} />
+          <TactilePhoto key={detail.capture.id} captureId={detail.capture.id} />
         </div>}
         {localCheck && <p role="status" className={`check-result${localCheck.detected ? " hit" : ""}`}><strong>{localCheck.detected ? "Possible barrier" : "No clear defect"}</strong> <small>{heuristicLabel}, verify on site · confidence {fmt(localCheck.confidence * 100, 0)}%</small></p>}
         {detail?.capture && <button type="button" className="button secondary" disabled={mediaBusy} onClick={analyze}><Cpu size={17} /> Check again</button>}
