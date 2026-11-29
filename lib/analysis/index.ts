@@ -19,6 +19,18 @@ export const demoProvider: ImageProvider = {
   },
 };
 
+/** Separates "no response" from "answered, but not usably" for the server log. */
+function describeOllamaFailure(problem: unknown) {
+  if (!(problem instanceof Error)) return `Ollama request failed: ${String(problem).slice(0, 200)}`;
+  if (problem.name === "TimeoutError") return "Ollama did not respond before the timeout";
+  // fetch reports network failures as a TypeError, with the reason in its cause.
+  if (problem instanceof TypeError && problem.message === "fetch failed") {
+    const code = (problem.cause as { code?: unknown } | undefined)?.code;
+    return `Ollama did not respond: connection failed${typeof code === "string" ? ` (${code})` : ""}`;
+  }
+  return `Ollama gave no usable answer: ${problem.message.replace(/\s+/g, " ").slice(0, 200)}`;
+}
+
 /**
  * Live analysis runs on this server; no image goes to a cloud service. With CIVICSCAN_OLLAMA_MODEL set,
  * a local Ollama vision model judges the photo. If Ollama is unreachable, slow or returns an invalid
@@ -44,10 +56,13 @@ export function liveProvider(fetcher: typeof fetch = fetch): ImageProvider {
         throw new HttpError(422, "analysis_failed", "The image could not be decoded for local analysis. Retry or submit a manual report.");
       }
       if (!ollama) return fallback;
+      const startedAt = Date.now();
+      console.info(`[analysis] Asking Ollama (${ollama.model}); waiting up to ${ollama.timeoutMs / 1000} s.`);
       try {
         return await analyzeWithOllama(new Uint8Array(resized), ollama, fetcher);
       } catch (problem) {
-        console.warn(`Ollama analysis failed, using the pixel heuristic: ${problem instanceof Error ? problem.message : problem}`);
+        const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+        console.warn(`[analysis] ${describeOllamaFailure(problem)} (model ${ollama.model}, after ${seconds} s). Using the pixel heuristic.`);
         return analysisResult.parse({ ...fallback, explanation: `${fallback.explanation} (Local AI unavailable; pixel heuristic used.)`.slice(0, 1000) });
       }
     },
