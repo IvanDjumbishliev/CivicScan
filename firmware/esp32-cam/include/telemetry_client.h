@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <WiFiClient.h>
+#include <WiFiClientSecure.h>
 #include "motion.h"
 
 struct Reading {
@@ -22,6 +24,11 @@ class TelemetryClient {
   int upload(const String& sessionId, const Reading& reading, const uint8_t* jpeg, size_t length);
  private:
   String bootId_;
+  // Kept alive across calls, instead of a fresh connection and full TLS handshake per request:
+  // a handshake alone over the real internet commonly costs well over a second on this chip.
+  WiFiClient plain_;
+  WiFiClientSecure tls_;
+  bool tlsConfigured_ = false;
   int request(const char* method, const String& path, const char* contentType, const uint8_t* payload, size_t length, String* response = nullptr);
   int post(const char* path, const JsonDocument& document);
 };

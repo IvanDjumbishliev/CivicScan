@@ -16,10 +16,13 @@ namespace Config
     constexpr uint32_t flushMs = 1000;
     constexpr uint32_t sessionPollMs = 2000;
     constexpr uint32_t heartbeatMs = 8000;
-    constexpr uint32_t httpTimeoutMs = 1800;
+    // A TLS handshake to a real internet host (round trips plus certificate-chain crypto on this
+    // CPU) needs much more headroom than a plaintext LAN request did.
+    constexpr uint32_t httpTimeoutMs = 8000;
+    constexpr uint32_t tlsHandshakeTimeoutS = 10; // seconds; WiFiClientSecure's own API, not ms
     constexpr uint32_t candidateCooldownMs = 3000;
     constexpr int candidateDeviationMm = 45;
     constexpr size_t bufferSize = 32;
     constexpr size_t batchSize = 16;
-    constexpr size_t maxJpeg = 70000;
+    constexpr size_t maxJpeg = 200000;
 }

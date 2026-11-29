@@ -126,7 +126,9 @@ void loop() {
         reading.timestamp = current >= reading.uptimeMs ? wifi.utcTimestamp(current - reading.uptimeMs) : String();
         flush();
         const int status = client.upload(session.id, reading, frame->buf, frame->len);
-        Serial.printf("Candidate JPEG upload: %d\n", status);
+        Serial.printf("Candidate JPEG upload: %d (%ux%u, %u bytes, limit %u)\n", status, static_cast<unsigned>(frame->width),
+                      static_cast<unsigned>(frame->height), static_cast<unsigned>(frame->len),
+                      static_cast<unsigned>(Config::maxJpeg));
         camera.release(frame);
       }
     }

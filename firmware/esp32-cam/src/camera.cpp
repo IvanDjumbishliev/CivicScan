@@ -23,12 +23,17 @@ bool Camera::begin() {
   config.ledc_timer = LEDC_TIMER_0;
   config.ledc_channel = LEDC_CHANNEL_0;
   config.pixel_format = PIXFORMAT_JPEG;
-  config.frame_size = FRAMESIZE_QVGA;
-  config.jpeg_quality = 15;
+  // SVGA (800x600) needs PSRAM. Without it, fall back to a frame that fits internal RAM.
+  config.frame_size = psramFound() ? FRAMESIZE_SVGA : FRAMESIZE_QVGA;
+  config.jpeg_quality = psramFound() ? 12 : 15;  // lower number means less compression
   config.fb_count = 1;
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
-  ready_ = esp_camera_init(&config) == ESP_OK;
+  Serial.printf("Camera init: PSRAM %s, frame size %s\n", psramFound() ? "found" : "not found",
+                psramFound() ? "SVGA" : "QVGA");
+  const esp_err_t err = esp_camera_init(&config);
+  ready_ = err == ESP_OK;
+  if (!ready_) Serial.printf("esp_camera_init failed: 0x%x\n", err);
   return ready_;
 }
 
