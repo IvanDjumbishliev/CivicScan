@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+data
+!data/.gitkeep
+.env
+.env.local
+*.tsbuildinfo
+coverage
+firmware
+integration/local_data
+integration/out
+integration/__pycache__

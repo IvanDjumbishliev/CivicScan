@@ -29,7 +29,11 @@ bool Camera::begin() {
   config.fb_count = 1;
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
-  ready_ = esp_camera_init(&config) == ESP_OK;
+  Serial.printf("Camera init: PSRAM %s, frame size %s\n", psramFound() ? "found" : "not found",
+                psramFound() ? "SVGA" : "QVGA");
+  const esp_err_t err = esp_camera_init(&config);
+  ready_ = err == ESP_OK;
+  if (!ready_) Serial.printf("esp_camera_init failed: 0x%x\n", err);
   return ready_;
 }
 
